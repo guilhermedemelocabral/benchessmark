@@ -1,0 +1,1 @@
+Stockfish 18 · stockfish.js 18.0.8 · NNUE completo

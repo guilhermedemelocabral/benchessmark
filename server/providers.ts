@@ -1,0 +1,635 @@
+import { Chess, type Move } from 'chess.js';
+import { z } from 'zod';
+import type { ModeloAdministrativo, ModoAssistenciaModelo, ProtocoloModelo } from '../src/types';
+import type { ProvedorInterno } from './store';
+import { fetchProtegido, juntarUrl } from './security';
+import { motorStockfish, type LinhaPrincipal, type ResultadoStockfish } from './stockfish';
+
+const objetoModelo = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  display_name: z.string().optional(),
+  model: z.string().optional()
+}).passthrough();
+
+const respostaEscolhaSchema = z.object({
+  escolha: z.string().optional(),
+  codigo: z.string().optional(),
+  jogada: z.string().optional(),
+  move: z.string().optional()
+}).strict().refine(valor => [valor.escolha, valor.codigo, valor.jogada, valor.move].filter(item => typeof item === 'string' && item.trim()).length === 1);
+
+export interface CandidatoModelo {
+  codigo: string;
+  uci: string;
+  san: string;
+  ordem?: number;
+  avaliacaoCp?: number;
+  mate?: number;
+  profundidade?: number;
+  varianteSan?: string[];
+}
+
+export interface ResultadoEscolhaJogada {
+  jogada: string;
+  jogadaModelo?: string;
+  tentativas: number;
+  usouAlternativa: boolean;
+  ajusteQualidade: boolean;
+  perdaPrevistaCp?: number;
+  motivoAlternativa?: string;
+  latenciaMs: number;
+  melhorStockfish: string;
+  topStockfish: string[];
+  assistencia: ModoAssistenciaModelo;
+  nomeMotor?: string;
+}
+
+interface EntradaJogada {
+  fen: string;
+  pgn: string;
+  cor: 'w' | 'b';
+  estilo: string;
+  assistencia: ModoAssistenciaModelo;
+  tempoBrancas: number;
+  tempoPretas: number;
+  controle: string;
+}
+
+interface OpcoesEscolha {
+  permitirAlternativa?: boolean;
+  aplicarControleQualidade?: boolean;
+  tempoAnaliseMs?: number;
+  multiPv?: number;
+  analisePreparada?: ResultadoStockfish | null;
+  sinal?: AbortSignal;
+}
+
+function cabecalhos(provedor: ProvedorInterno): Record<string, string> {
+  const h: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (provedor.chave) {
+    if (provedor.autenticacao === 'x-api-key') h['X-Api-Key'] = provedor.chave;
+    else if (provedor.autenticacao === 'bearer') h.Authorization = `Bearer ${provedor.chave}`;
+  }
+  return h;
+}
+
+function inferir(tipo: ProvedorInterno['tipo'], id: string): ProtocoloModelo {
+  const n = id.toLowerCase();
+  if (tipo === 'minimax-anthropic') return 'anthropic';
+  if (tipo === 'opencode-zen') {
+    if (n.includes('gemini')) return 'google';
+    if (n.includes('claude') || n.includes('qwen')) return 'anthropic';
+    if (n.startsWith('gpt-') || n.includes('codex')) return 'openai-responses';
+    return 'openai-chat';
+  }
+  if (tipo === 'opencode-go') {
+    if (n.includes('minimax') || n.includes('qwen')) return 'anthropic';
+    return 'openai-chat';
+  }
+  return 'openai-chat';
+}
+
+export function normalizarModelos(dados: unknown, provedor: ProvedorInterno): ModeloAdministrativo[] {
+  let lista: unknown[] = [];
+  if (Array.isArray(dados)) lista = dados;
+  else if (dados && typeof dados === 'object') {
+    const d = dados as Record<string, unknown>;
+    if (Array.isArray(d.data)) lista = d.data;
+    else if (Array.isArray(d.models)) lista = d.models;
+    else if (Array.isArray(d.items)) lista = d.items;
+  }
+  const anteriores = new Map(provedor.modelos.map(modelo => [modelo.id, modelo]));
+  const vistos = new Set<string>();
+  const saida: ModeloAdministrativo[] = [];
+  for (const item of lista) {
+    const resultado = objetoModelo.safeParse(typeof item === 'string' ? { id: item } : item);
+    if (!resultado.success) continue;
+    const id = (resultado.data.id || resultado.data.name || resultado.data.model || '').trim();
+    if (!id || id.length > 240 || vistos.has(id)) continue;
+    vistos.add(id);
+    const anterior = anteriores.get(id);
+    saida.push({
+      id,
+      nome: (anterior?.nome || resultado.data.display_name || resultado.data.name || id).slice(0, 240),
+      protocolo: anterior?.protocolo || inferir(provedor.tipo, id),
+      liberado: anterior?.liberado ?? false,
+      disponivel: true,
+      manual: anterior?.manual ?? false,
+      padrao: anterior?.padrao ?? false
+    });
+  }
+  for (const antigo of provedor.modelos.filter(modelo => modelo.manual && !vistos.has(modelo.id))) saida.push({ ...antigo, disponivel: true });
+  return saida.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+function fallbackCatalogo(provedor: ProvedorInterno): ModeloAdministrativo[] {
+  if (provedor.tipo === 'stepfun') {
+    return ['step-3.7-flash', 'step-3.5-flash-2603', 'step-3.5-flash'].map(id => provedor.modelos.find(modelo => modelo.id === id) ?? {
+      id, nome: id, protocolo: 'openai-chat', liberado: false, disponivel: true, manual: false, padrao: false
+    });
+  }
+  if (provedor.tipo === 'minimax-openai' || provedor.tipo === 'minimax-anthropic') {
+    const protocolo = provedor.tipo === 'minimax-anthropic' ? 'anthropic' : 'openai-chat';
+    return [provedor.modelos.find(modelo => modelo.id === 'MiniMax-M3') ?? {
+      id: 'MiniMax-M3', nome: 'MiniMax-M3', protocolo, liberado: false, disponivel: true, manual: false, padrao: false
+    }];
+  }
+  return [];
+}
+
+export async function buscarModelos(provedor: ProvedorInterno, permitirFallback = true): Promise<{ modelos: ModeloAdministrativo[]; usouFallback: boolean }> {
+  if (provedor.autenticacao !== 'nenhuma' && !provedor.chave) throw new Error('Informe a chave de acesso antes de buscar os modelos.');
+  try {
+    const resposta = await fetchProtegido(juntarUrl(provedor.baseUrl, provedor.caminhoModelos), {
+      headers: cabecalhos(provedor), timeoutMs: provedor.tempoLimiteMs, tipo: provedor.tipo
+    });
+    if (resposta.status === 401 || resposta.status === 403) throw new Error('A chave de acesso foi recusada.');
+    if (resposta.status < 200 || resposta.status >= 300) throw new Error(`O provedor respondeu com o código ${resposta.status}.`);
+    const modelos = normalizarModelos(resposta.dados, provedor);
+    if (!modelos.length) throw new Error('O provedor não retornou uma lista de modelos reconhecível.');
+    return { modelos, usouFallback: false };
+  } catch (erro) {
+    const reserva = permitirFallback ? fallbackCatalogo(provedor) : [];
+    if (reserva.length) return { modelos: reserva, usouFallback: true };
+    throw erro;
+  }
+}
+
+function textoResposta(dados: unknown, protocolo: ProtocoloModelo): string {
+  if (!dados || typeof dados !== 'object') return '';
+  const d = dados as Record<string, unknown>;
+  if (protocolo === 'openai-chat') {
+    const escolhas = Array.isArray(d.choices) ? d.choices as Array<Record<string, unknown>> : [];
+    const mensagem = escolhas[0]?.message as Record<string, unknown> | undefined;
+    const chamadas = Array.isArray(mensagem?.tool_calls) ? mensagem?.tool_calls as Array<Record<string, unknown>> : [];
+    const funcao = chamadas[0]?.function as Record<string, unknown> | undefined;
+    if (typeof funcao?.arguments === 'string') return funcao.arguments;
+    const conteudo = mensagem?.content;
+    if (typeof conteudo === 'string') return conteudo;
+    if (Array.isArray(conteudo)) return (conteudo as Array<Record<string, unknown>>).map(parte => typeof parte.text === 'string' ? parte.text : '').join('');
+  }
+  if (protocolo === 'openai-responses') {
+    if (typeof d.output_text === 'string') return d.output_text;
+    const output = Array.isArray(d.output) ? d.output as Array<Record<string, unknown>> : [];
+    return output.flatMap(item => Array.isArray(item.content) ? item.content as Array<Record<string, unknown>> : [])
+      .map(conteudo => typeof conteudo.text === 'string' ? conteudo.text : typeof conteudo.arguments === 'string' ? conteudo.arguments : '')
+      .join('');
+  }
+  if (protocolo === 'anthropic') {
+    const conteudo = Array.isArray(d.content) ? d.content as Array<Record<string, unknown>> : [];
+    return conteudo.map(item => typeof item.text === 'string' ? item.text : typeof item.input === 'object' ? JSON.stringify(item.input) : '').join('');
+  }
+  const candidatos = Array.isArray(d.candidates) ? d.candidates as Array<Record<string, unknown>> : [];
+  const conteudo = candidatos[0]?.content as Record<string, unknown> | undefined;
+  const partes = Array.isArray(conteudo?.parts) ? conteudo.parts as Array<Record<string, unknown>> : [];
+  return partes.map(parte => typeof parte.text === 'string' ? parte.text : '').join('');
+}
+
+function respostaTruncada(dados: unknown, protocolo: ProtocoloModelo): boolean {
+  if (!dados || typeof dados !== 'object') return false;
+  const d = dados as Record<string, unknown>;
+  if (protocolo === 'openai-chat') {
+    const escolhas = Array.isArray(d.choices) ? d.choices as Array<Record<string, unknown>> : [];
+    return escolhas[0]?.finish_reason === 'length';
+  }
+  if (protocolo === 'openai-responses') {
+    return d.status === 'incomplete' || Boolean(d.incomplete_details);
+  }
+  if (protocolo === 'anthropic') return d.stop_reason === 'max_tokens';
+  const candidatos = Array.isArray(d.candidates) ? d.candidates as Array<Record<string, unknown>> : [];
+  return candidatos[0]?.finishReason === 'MAX_TOKENS';
+}
+
+function limparBloco(texto: string): string {
+  return texto.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+}
+
+function objetosJson(texto: string): unknown[] {
+  const limpo = limparBloco(texto);
+  try { return [JSON.parse(limpo)]; } catch { /* tenta localizar objetos simples */ }
+  const resultados: unknown[] = [];
+  let inicio = -1;
+  let profundidade = 0;
+  let emString = false;
+  let escape = false;
+  for (let indice = 0; indice < limpo.length; indice += 1) {
+    const caractere = limpo[indice];
+    if (emString) {
+      if (escape) escape = false;
+      else if (caractere === '\\') escape = true;
+      else if (caractere === '"') emString = false;
+      continue;
+    }
+    if (caractere === '"') { emString = true; continue; }
+    if (caractere === '{') {
+      if (profundidade === 0) inicio = indice;
+      profundidade += 1;
+    } else if (caractere === '}' && profundidade > 0) {
+      profundidade -= 1;
+      if (profundidade === 0 && inicio >= 0) {
+        try { resultados.push(JSON.parse(limpo.slice(inicio, indice + 1))); } catch { /* ignora */ }
+        inicio = -1;
+      }
+    }
+  }
+  return resultados;
+}
+
+function normalizarSan(valor: string): string {
+  return valor.trim().replace(/[+#?!]+$/g, '').replace(/^0-0-0$/i, 'O-O-O').replace(/^0-0$/i, 'O-O').toLowerCase();
+}
+
+export function extrairEscolha(texto: string, candidatos: CandidatoModelo[], permitidas: Set<string>): string | null {
+  const porCodigo = new Map(candidatos.map(candidato => [candidato.codigo.toUpperCase(), candidato.uci]));
+  const porSan = new Map<string, string[]>();
+  for (const candidato of candidatos) {
+    const chave = normalizarSan(candidato.san);
+    porSan.set(chave, [...(porSan.get(chave) ?? []), candidato.uci]);
+  }
+
+  const validar = (valor: unknown): string | null => {
+    if (typeof valor !== 'string') return null;
+    const limpo = valor.trim();
+    const codigo = porCodigo.get(limpo.toUpperCase());
+    if (codigo && permitidas.has(codigo)) return codigo;
+    const uci = limpo.toLowerCase();
+    if (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci) && permitidas.has(uci)) return uci;
+    const san = porSan.get(normalizarSan(limpo));
+    return san?.length === 1 && permitidas.has(san[0]) ? san[0] : null;
+  };
+
+  const objetos = objetosJson(texto);
+  if (objetos.length === 1) {
+    const resultado = respostaEscolhaSchema.safeParse(objetos[0]);
+    if (resultado.success) {
+      const valor = resultado.data.escolha ?? resultado.data.codigo ?? resultado.data.jogada ?? resultado.data.move;
+      const encontrado = validar(valor);
+      if (encontrado) return encontrado;
+    }
+  }
+  const inteiro = limparBloco(texto);
+  if (/^(?:J\d{2,3}|[a-h][1-8][a-h][1-8][qrbn]?)$/i.test(inteiro)) return validar(inteiro);
+  return null;
+}
+
+export function extrairJogada(texto: string, legais: Set<string>): string | null {
+  const candidatos = [...legais].map((uci, indice) => ({ codigo: `J${String(indice + 1).padStart(2, '0')}`, uci, san: uci }));
+  return extrairEscolha(texto, candidatos, legais);
+}
+
+function caminhoGeracaoPadrao(provedor: ProvedorInterno, modelo: ModeloAdministrativo): string {
+  if (modelo.protocolo === 'google') return `/models/${encodeURIComponent(modelo.id)}:generateContent`;
+  if (provedor.tipo === 'opencode-zen' || provedor.tipo === 'opencode-go') {
+    if (modelo.protocolo === 'openai-responses') return '/responses';
+    if (modelo.protocolo === 'anthropic') return '/messages';
+    return '/chat/completions';
+  }
+  return provedor.caminhoGeracao;
+}
+
+export function caminhoGeracaoPara(provedor: ProvedorInterno, modelo: ModeloAdministrativo): string {
+  return caminhoGeracaoPadrao(provedor, modelo);
+}
+
+function uciParaSan(jogo: Chess, uci: string): string | null {
+  try {
+    const movimento = jogo.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' });
+    return movimento.san;
+  } catch {
+    return null;
+  }
+}
+
+function varianteParaSan(fen: string, variante: string[]): string[] {
+  const copia = new Chess(fen);
+  const saida: string[] = [];
+  for (const uci of variante.slice(0, 10)) {
+    const san = uciParaSan(copia, uci);
+    if (!san) break;
+    saida.push(san);
+  }
+  return saida;
+}
+
+function candidatosDoMotor(fen: string, movimentos: Move[], analise: ResultadoStockfish | null, assistencia: ModoAssistenciaModelo): CandidatoModelo[] {
+  const legais = new Map(movimentos.map(movimento => [`${movimento.from}${movimento.to}${movimento.promotion || ''}`, movimento]));
+  const alvo = assistencia === 'regio' ? 6 : assistencia === 'orientado' ? 10 : movimentos.length;
+  const saida: CandidatoModelo[] = [];
+  const vistos = new Set<string>();
+  if (assistencia !== 'puro' && analise) {
+    const melhorPontuacao = linhaParaPontuacao(analise.linhas[0]);
+    const janela = assistencia === 'regio' ? 55 : 180;
+    for (const linha of analise.linhas) {
+      const movimento = legais.get(linha.jogada);
+      if (!movimento || vistos.has(linha.jogada)) continue;
+      const perda = Math.max(0, melhorPontuacao - linhaParaPontuacao(linha));
+      if (saida.length > 0 && perda > janela) continue;
+      vistos.add(linha.jogada);
+      saida.push({
+        codigo: '',
+        uci: linha.jogada,
+        san: movimento.san,
+        ordem: linha.ordem,
+        avaliacaoCp: linha.avaliacaoCp,
+        mate: linha.mate,
+        profundidade: linha.profundidade,
+        varianteSan: varianteParaSan(fen, linha.variante)
+      });
+      if (saida.length >= alvo) break;
+    }
+    if (saida.length) return saida.map((candidato, indice) => ({ ...candidato, codigo: `J${String(indice + 1).padStart(2, '0')}` }));
+  }
+  const restantes = movimentos
+    .map(movimento => ({ movimento, uci: `${movimento.from}${movimento.to}${movimento.promotion || ''}` }))
+    .filter(item => !vistos.has(item.uci))
+    .sort((a, b) => a.movimento.san.localeCompare(b.movimento.san, 'pt-BR'));
+  for (const item of restantes) {
+    if (saida.length >= alvo) break;
+    saida.push({ codigo: '', uci: item.uci, san: item.movimento.san });
+  }
+  return saida.map((candidato, indice) => ({ ...candidato, codigo: `J${String(indice + 1).padStart(2, '0')}` }));
+}
+
+function formatarAvaliacao(candidato: CandidatoModelo): string {
+  if (typeof candidato.mate === 'number') return candidato.mate > 0 ? `mate favorável em ${Math.abs(candidato.mate)}` : `risco de mate em ${Math.abs(candidato.mate)}`;
+  if (typeof candidato.avaliacaoCp === 'number') {
+    const valor = candidato.avaliacaoCp / 100;
+    return `${valor >= 0 ? '+' : ''}${valor.toFixed(2)}`;
+  }
+  return 'sem nota';
+}
+
+function promptBase(entrada: EntradaJogada & { candidatos: CandidatoModelo[]; tabuleiro: string }, correcao?: string): { sistema: string; usuario: string } {
+  const orientacao = entrada.assistencia === 'puro'
+    ? 'Você recebeu todas as jogadas legais. Avalie a posição por conta própria.'
+    : entrada.assistencia === 'orientado'
+      ? 'O Stockfish 18 forneceu uma lista curta de boas candidatas. Escolha a que melhor combina força e estilo.'
+      : 'O Stockfish 18 eliminou jogadas fracas. Escolha somente entre as candidatas de alta qualidade; prioridade absoluta à força da jogada.';
+  const sistema = [
+    'Você é um enxadrista de nível grande mestre disputando uma partida séria.',
+    'Escolha exatamente um código de jogada entre os códigos fornecidos.',
+    'Nunca invente uma jogada, nunca altere o código e nunca responda com explicações.',
+    'Analise internamente, mas não revele raciocínio, variantes próprias ou comentários.',
+    'Responda somente com um objeto JSON válido no formato {"escolha":"J01"}.',
+    orientacao
+  ].join(' ');
+  const linhas = entrada.candidatos.map(candidato => {
+    const dados = [`${candidato.codigo}`, `SAN ${candidato.san}`, `UCI ${candidato.uci}`];
+    if (entrada.assistencia !== 'puro') {
+      dados.push(`avaliação ${formatarAvaliacao(candidato)}`);
+      if (candidato.varianteSan?.length) dados.push(`linha ${candidato.varianteSan.join(' ')}`);
+    }
+    return dados.join(' | ');
+  });
+  const usuario = [
+    correcao ? `CORREÇÃO OBRIGATÓRIA: ${correcao}` : '',
+    `Você joga com as ${entrada.cor === 'w' ? 'brancas' : 'pretas'}.`,
+    `Estilo desejado: ${entrada.estilo}. O estilo só desempata jogadas de qualidade próxima.`,
+    `Modo de apoio: ${entrada.assistencia}.`,
+    `FEN: ${entrada.fen}`,
+    `Tabuleiro:\n${entrada.tabuleiro}`,
+    `PGN recente: ${entrada.pgn ? entrada.pgn.slice(-6000) : '(primeiro lance)'}`,
+    `Relógios: brancas ${Math.max(0, Math.round(entrada.tempoBrancas))} ms; pretas ${Math.max(0, Math.round(entrada.tempoPretas))} ms; controle ${entrada.controle}.`,
+    'Candidatas permitidas:',
+    ...linhas,
+    `Esquema obrigatório: {"type":"object","properties":{"escolha":{"type":"string","enum":[${entrada.candidatos.map(candidato => `"${candidato.codigo}"`).join(',')}]}},"required":["escolha"],"additionalProperties":false}`,
+    'Devolva um único JSON. Exemplo: {"escolha":"J03"}'
+  ].filter(Boolean).join('\n');
+  return { sistema, usuario };
+}
+
+export interface PedidoGeracaoModelo {
+  cabecalhos: Record<string, string>;
+  corpo: Record<string, unknown>;
+}
+
+export function montarPedidoGeracao(
+  provedor: ProvedorInterno,
+  modelo: ModeloAdministrativo,
+  sistema: string,
+  usuario: string,
+  tentativa: number
+): PedidoGeracaoModelo {
+  const h = cabecalhos(provedor);
+  const temperatura = tentativa === 1 ? 0.05 : 0;
+  const stepRaciocinioAlto = provedor.tipo === 'stepfun' && (/^step-3\.7/i.test(modelo.id) || /^step-3\.5-flash-2603/i.test(modelo.id));
+  const limiteSaida = stepRaciocinioAlto ? 4096 : provedor.tipo === 'stepfun' ? 2048 : 1024;
+  let corpo: Record<string, unknown>;
+
+  if (modelo.protocolo === 'openai-chat') {
+    corpo = {
+      model: modelo.id,
+      temperature: temperatura,
+      max_tokens: limiteSaida,
+      stream: false,
+      response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }]
+    };
+    if (stepRaciocinioAlto) corpo.reasoning_effort = 'high';
+  } else if (modelo.protocolo === 'openai-responses') {
+    corpo = {
+      model: modelo.id,
+      temperature: temperatura,
+      max_output_tokens: limiteSaida,
+      input: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }]
+    };
+  } else if (modelo.protocolo === 'anthropic') {
+    h['anthropic-version'] = '2023-06-01';
+    corpo = {
+      model: modelo.id,
+      max_tokens: limiteSaida,
+      temperature: temperatura,
+      system: sistema,
+      messages: [{ role: 'user', content: usuario }]
+    };
+  } else {
+    corpo = {
+      systemInstruction: { parts: [{ text: sistema }] },
+      contents: [{ role: 'user', parts: [{ text: usuario }] }],
+      generationConfig: { temperature: temperatura, maxOutputTokens: limiteSaida, responseMimeType: 'application/json' }
+    };
+  }
+  return { cabecalhos: h, corpo };
+}
+
+async function gerarTexto(
+  provedor: ProvedorInterno,
+  modelo: ModeloAdministrativo,
+  sistema: string,
+  usuario: string,
+  tentativa: number,
+  sinal?: AbortSignal
+): Promise<string> {
+  if (provedor.autenticacao !== 'nenhuma' && !provedor.chave) throw new Error('O provedor selecionado não possui uma chave configurada.');
+  const endereco = juntarUrl(provedor.baseUrl, caminhoGeracaoPara(provedor, modelo));
+  const pedido = montarPedidoGeracao(provedor, modelo, sistema, usuario, tentativa);
+  const resposta = await fetchProtegido(endereco, {
+    method: 'POST', headers: pedido.cabecalhos, body: JSON.stringify(pedido.corpo), timeoutMs: provedor.tempoLimiteMs, tipo: provedor.tipo, sinal
+  });
+  if (resposta.status === 401 || resposta.status === 403) throw new Error('A chave de acesso foi recusada.');
+  if (resposta.status < 200 || resposta.status >= 300) throw new Error(`O provedor respondeu com o código ${resposta.status}.`);
+  if (respostaTruncada(resposta.dados, modelo.protocolo)) throw new Error('A resposta do modelo terminou antes de completar o JSON.');
+  const texto = textoResposta(resposta.dados, modelo.protocolo);
+  if (!texto) throw new Error('O modelo respondeu sem uma escolha legível.');
+  return texto.slice(0, 20_000);
+}
+
+function melhorDaAnalise(analise: ResultadoStockfish | null, movimentos: Move[]): string {
+  if (analise?.melhorJogada) return analise.melhorJogada;
+  const primeiro = movimentos[0];
+  if (!primeiro) throw new Error('A posição não possui jogadas legais.');
+  return `${primeiro.from}${primeiro.to}${primeiro.promotion || ''}`;
+}
+
+function perdaDaJogada(analise: ResultadoStockfish | null, jogada: string): number | undefined {
+  if (!analise?.linhas.length) return undefined;
+  const melhor = analise.linhas[0];
+  const escolhida = analise.linhas.find(linha => linha.jogada === jogada);
+  if (!escolhida) return undefined;
+  return Math.max(0, linhaParaPontuacao(melhor) - linhaParaPontuacao(escolhida));
+}
+
+function limiteDeQualidade(assistencia: ModoAssistenciaModelo): number | null {
+  if (assistencia === 'regio') return 55;
+  if (assistencia === 'orientado') return 140;
+  return null;
+}
+
+export async function escolherJogada(
+  provedor: ProvedorInterno,
+  modelo: ModeloAdministrativo,
+  entrada: EntradaJogada,
+  opcoes: OpcoesEscolha = {}
+): Promise<ResultadoEscolhaJogada> {
+  const inicio = Date.now();
+  if (opcoes.sinal?.aborted) throw new Error('A solicitação foi cancelada.');
+  const jogo = new Chess(entrada.fen);
+  if (jogo.turn() !== entrada.cor) throw new Error('A cor informada não corresponde à posição atual.');
+  const movimentos = jogo.moves({ verbose: true });
+  const legaisLista = movimentos.map(movimento => `${movimento.from}${movimento.to}${movimento.promotion || ''}`);
+  const legais = new Set(legaisLista);
+  if (!legais.size) throw new Error('A posição não possui jogadas legais.');
+
+  const multiPv = Math.max(3, Math.min(12, opcoes.multiPv ?? (entrada.assistencia === 'regio' ? 6 : 10)));
+  let analise: ResultadoStockfish | null = opcoes.analisePreparada ?? null;
+  if (opcoes.analisePreparada === undefined) {
+    try {
+      analise = await motorStockfish.analisar(entrada.fen, {
+        tempoMs: Math.max(250, Math.min(5000, opcoes.tempoAnaliseMs ?? (entrada.assistencia === 'regio' ? 1800 : entrada.assistencia === 'orientado' ? 1200 : 700))),
+        multiPv,
+        limitarForca: false,
+        sinal: opcoes.sinal
+      });
+    } catch (erro) {
+      if (opcoes.sinal?.aborted) throw new Error('A solicitação foi cancelada.');
+      console.error(`[stockfish] Não foi possível preparar as candidatas: ${erro instanceof Error ? erro.message : 'falha desconhecida'}`);
+    }
+  }
+
+  if (entrada.assistencia !== 'puro' && (!analise || !analise.linhas.length)) {
+    throw new Error('O Stockfish não conseguiu preparar candidatas seguras para o modelo.');
+  }
+  const candidatos = candidatosDoMotor(entrada.fen, movimentos, analise, entrada.assistencia);
+  const permitidas = new Set(candidatos.map(candidato => candidato.uci));
+  let correcao: string | undefined;
+  let ultimaFalha = 'A resposta não continha um código permitido.';
+  let ultimaJogadaValida: string | undefined;
+  let ultimaPerdaPrevista: number | undefined;
+  let tentativasRealizadas = 0;
+  const aplicarControleQualidade = opcoes.aplicarControleQualidade ?? true;
+  const limiteQualidade = aplicarControleQualidade ? limiteDeQualidade(entrada.assistencia) : null;
+  for (let tentativa = 1; tentativa <= 3; tentativa += 1) {
+    tentativasRealizadas = tentativa;
+    if (opcoes.sinal?.aborted) throw new Error('A solicitação foi cancelada.');
+    try {
+      const prompt = promptBase({ ...entrada, candidatos, tabuleiro: jogo.ascii() }, correcao);
+      const texto = await gerarTexto(provedor, modelo, prompt.sistema, prompt.usuario, tentativa, opcoes.sinal);
+      const jogada = extrairEscolha(texto, candidatos, permitidas);
+      if (jogada) {
+        const copia = new Chess(entrada.fen);
+        const movimento = copia.move({ from: jogada.slice(0, 2), to: jogada.slice(2, 4), promotion: jogada[4] || 'q' });
+        if (movimento) {
+          ultimaJogadaValida = jogada;
+          ultimaPerdaPrevista = perdaDaJogada(analise, jogada);
+          if (limiteQualidade !== null && typeof ultimaPerdaPrevista === 'number' && ultimaPerdaPrevista > limiteQualidade) {
+            ultimaFalha = `A jogada escolhida perderia aproximadamente ${ultimaPerdaPrevista} centipeões em relação à melhor continuação.`;
+            correcao = `${ultimaFalha} Escolha uma candidata de qualidade equivalente à primeira linha do motor.`;
+            continue;
+          }
+          return {
+            jogada,
+            jogadaModelo: jogada,
+            tentativas: tentativa,
+            usouAlternativa: false,
+            ajusteQualidade: false,
+            perdaPrevistaCp: ultimaPerdaPrevista,
+            latenciaMs: Date.now() - inicio,
+            melhorStockfish: melhorDaAnalise(analise, movimentos),
+            topStockfish: analise?.linhas.map(linha => linha.jogada).slice(0, multiPv) ?? [],
+            assistencia: entrada.assistencia,
+            nomeMotor: analise?.nomeMotor
+          };
+        }
+      }
+      ultimaFalha = `A saída da tentativa ${tentativa} não escolheu um dos códigos permitidos.`;
+    } catch (erro) {
+      if (opcoes.sinal?.aborted) throw new Error('A solicitação foi cancelada.');
+      ultimaFalha = erro instanceof Error ? erro.message : 'O modelo não respondeu corretamente.';
+      if (/chave|autoriz|recusada|acessar o provedor|código 4\d\d/i.test(ultimaFalha)) break;
+    }
+    correcao = `${ultimaFalha} Responda somente com um destes códigos: ${candidatos.map(candidato => candidato.codigo).join(', ')}.`;
+  }
+
+  if (opcoes.sinal?.aborted) throw new Error('A solicitação foi cancelada.');
+  if (!analise?.linhas.length) {
+    try {
+      analise = await motorStockfish.analisar(entrada.fen, {
+        tempoMs: Math.max(700, Math.min(3000, opcoes.tempoAnaliseMs ?? 1200)),
+        multiPv: 1,
+        limitarForca: false,
+        sinal: opcoes.sinal
+      });
+    } catch (erro) {
+      if (opcoes.sinal?.aborted) throw new Error('A solicitação foi cancelada.');
+      console.error(`[stockfish] Não foi possível produzir a alternativa: ${erro instanceof Error ? erro.message : 'falha desconhecida'}`);
+    }
+  }
+  const alternativa = melhorDaAnalise(analise, movimentos);
+  if (opcoes.permitirAlternativa === false) {
+    return {
+      jogada: alternativa,
+      jogadaModelo: ultimaJogadaValida,
+      tentativas: tentativasRealizadas,
+      usouAlternativa: true,
+      ajusteQualidade: Boolean(ultimaJogadaValida),
+      perdaPrevistaCp: ultimaPerdaPrevista,
+      motivoAlternativa: ultimaFalha,
+      latenciaMs: Date.now() - inicio,
+      melhorStockfish: alternativa,
+      topStockfish: analise?.linhas.map(linha => linha.jogada).slice(0, multiPv) ?? [alternativa],
+      assistencia: entrada.assistencia,
+      nomeMotor: analise?.nomeMotor
+    };
+  }
+  return {
+    jogada: alternativa,
+    jogadaModelo: ultimaJogadaValida,
+    tentativas: tentativasRealizadas,
+    usouAlternativa: true,
+    ajusteQualidade: Boolean(ultimaJogadaValida),
+    perdaPrevistaCp: ultimaPerdaPrevista,
+    motivoAlternativa: ultimaFalha,
+    latenciaMs: Date.now() - inicio,
+    melhorStockfish: alternativa,
+    topStockfish: analise?.linhas.map(linha => linha.jogada).slice(0, multiPv) ?? [alternativa],
+    assistencia: entrada.assistencia,
+    nomeMotor: analise?.nomeMotor
+  };
+}
+
+export function linhaParaPontuacao(linha: LinhaPrincipal | undefined): number {
+  if (!linha) return -100_000;
+  if (typeof linha.mate === 'number') return linha.mate > 0 ? 100_000 - linha.mate : -100_000 - linha.mate;
+  return linha.avaliacaoCp ?? 0;
+}
