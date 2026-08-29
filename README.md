@@ -1,4 +1,4 @@
-# Xeque Régio
+# Chess
 
 Jogo de xadrez autoral para navegador, inteiramente em português do Brasil, com tabuleiro grande, peças vetoriais próprias, sons, relógios, partida local e **Stockfish 18** / **Leela** como adversários de verdade. Modelos de linguagem podem ser ligados, mas **ainda não jogam bem**.
 
