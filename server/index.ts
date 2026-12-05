@@ -9,6 +9,7 @@ import type { ModeloAdministrativo, TipoAutenticacao, TipoProvedor } from '../sr
 import { type LadoBench, rodarBenchmark } from './benchmark';
 import { CASOS_BENCHESSMARK, executarCasoBenchessmark, localizarCaso } from './benchessmark';
 import { encerrarLc0, obterMotorLc0, statusLc0, statusLc0Async } from './lc0';
+import { conectarComChave, desconectarProvedor } from './conectar';
 import { buscarModelos, escolherJogada } from './providers';
 import {
   abandonarPartida,
@@ -489,6 +490,9 @@ app.patch('/api/administracao/provedores/:id',(req,res,next)=>{try{const dados=p
 app.delete('/api/administracao/provedores/:id',(req,res)=>{const {banco,indice}=encontrarProvedor(req.params.id);if(indice<0)return res.status(404).json({mensagem:'Provedor não encontrado.'});banco.provedores.splice(indice,1);salvarBanco(banco);res.json({removido:true});});
 app.post('/api/administracao/provedores/:id/descobrir',async(req,res,next)=>{try{const {banco,indice,provedor}=encontrarProvedor(req.params.id);if(indice<0||!provedor)return res.status(404).json({mensagem:'Provedor não encontrado.'});const resultado=await buscarModelos(provedor,true);provedor.modelos=sanitizarPadrao(resultado.modelos);provedor.atualizadoEm=new Date().toISOString();banco.provedores[indice]=provedor;salvarBanco(banco);res.json({provedor:publico(provedor),mensagem:resultado.usouFallback?'O endpoint não listou modelos; foi usado o catálogo conhecido.':'Modelos atualizados.'});}catch(e){next(e);}});
 app.post('/api/administracao/provedores/:id/testar',async(req,res,next)=>{try{const {provedor}=encontrarProvedor(req.params.id);if(!provedor)return res.status(404).json({mensagem:'Provedor não encontrado.'});const resultado=await buscarModelos(provedor,false);res.json({mensagem:`Conexão realizada com sucesso. ${resultado.modelos.length} modelo(s) encontrado(s).`});}catch(e){next(e);}});
+const conectarSchema=z.object({tipo:z.string().min(1).max(60),chave:z.string().max(10000),baseUrl:z.string().max(1000).optional()});
+app.post('/api/administracao/conectar',async(req,res,next)=>{try{const dados=conectarSchema.parse(req.body);res.json(await conectarComChave({tipo:dados.tipo as TipoProvedor,chave:dados.chave,baseUrl:dados.baseUrl}));}catch(e){next(e);}});
+app.delete('/api/administracao/provedores/:id/chave',(req,res,next)=>{try{res.json({provedor:desconectarProvedor(req.params.id)});}catch(e){next(e);}});
 
 const dist=resolve(process.cwd(),'dist');if(existsSync(dist)){app.use(express.static(dist,{index:false,maxAge:'1h'}));app.use((req,res,next)=>{if(req.method==='GET'&&!req.path.startsWith('/api/')&&!req.path.startsWith('/agent'))return res.sendFile(resolve(dist,'index.html'));next();});}
 app.use((req,res)=>res.status(404).json({mensagem:'Caminho não encontrado.'}));

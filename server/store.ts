@@ -6,7 +6,8 @@ import type { ModeloAdministrativo, ProvedorAdministrativo, TipoAutenticacao, Ti
 export interface ProvedorInterno extends Omit<ProvedorAdministrativo,'chaveConfigurada'|'chaveMascarada'> { chave?: string }
 interface Banco { versao:1; provedores:ProvedorInterno[] }
 interface Envelope { versao:1; iv:string; etiqueta:string; conteudo:string }
-const pasta=resolve(process.cwd(),'.dados-locais'); const arquivo=resolve(pasta,'configuracao.enc'); const arquivoChave=resolve(pasta,'chave-mestra.bin');
+const pastaPadrao=resolve(process.cwd(),'.dados-locais');
+let pasta=pastaPadrao; let arquivo=resolve(pasta,'configuracao.enc'); let arquivoChave=resolve(pasta,'chave-mestra.bin');
 
 function modelo(id:string,protocolo:ModeloAdministrativo['protocolo'],nome=id):ModeloAdministrativo{return{id,nome,protocolo,liberado:false,disponivel:true,manual:false,padrao:false};}
 function provedor(id:string,nome:string,tipo:TipoProvedor,baseUrl:string,autenticacao:TipoAutenticacao,caminhoModelos:string,caminhoGeracao:string,modelos:ModeloAdministrativo[],chave?:string):ProvedorInterno{return{id,nome,tipo,baseUrl,ativo:true,autenticacao,caminhoModelos,caminhoGeracao,tempoLimiteMs:30000,modelos,chave,atualizadoEm:new Date().toISOString()};}
@@ -23,6 +24,10 @@ function criptografar(banco:Banco):Envelope{const iv=randomBytes(12);const cifra
 function descriptografar(envelope:Envelope):Banco{const decifra=createDecipheriv('aes-256-gcm',chaveMestra(),Buffer.from(envelope.iv,'base64'));decifra.setAuthTag(Buffer.from(envelope.etiqueta,'base64'));return JSON.parse(Buffer.concat([decifra.update(Buffer.from(envelope.conteudo,'base64')),decifra.final()]).toString('utf8')) as Banco;}
 function gravar(banco:Banco){mkdirSync(dirname(arquivo),{recursive:true});writeFileSync(arquivo,JSON.stringify(criptografar(banco)),{mode:0o600});}
 let cache:Banco|null=null;
+/** Pasta dos dados locais (banco cifrado, chave mestra e, mais adiante, o cache de preços). */
+export function pastaDados():string{return pasta;}
+/** Troca a pasta dos dados (testes usam uma pasta temporária); `null` volta ao padrão. Zera o cache em memória. */
+export function configurarPastaDados(nova:string|null):void{pasta=nova?resolve(nova):pastaPadrao;arquivo=resolve(pasta,'configuracao.enc');arquivoChave=resolve(pasta,'chave-mestra.bin');cache=null;}
 export function lerBanco():Banco{if(cache)return structuredClone(cache);if(!existsSync(arquivo)){cache={versao:1,provedores:iniciais()};gravar(cache);return structuredClone(cache);}try{cache=descriptografar(JSON.parse(readFileSync(arquivo,'utf8')) as Envelope);return structuredClone(cache);}catch{throw new Error('A configuração protegida não pôde ser lida. Remova a pasta .dados-locais para recomeçar.');}}
 export function salvarBanco(banco:Banco){cache=structuredClone(banco);gravar(cache);}
 export function publico(provedor:ProvedorInterno):ProvedorAdministrativo{const configurada=Boolean(provedor.chave)||provedor.autenticacao==='nenhuma';return{...provedor,chave:undefined,chaveConfigurada:configurada,chaveMascarada:provedor.chave?`••••${provedor.chave.slice(-4)}`:undefined} as ProvedorAdministrativo;}

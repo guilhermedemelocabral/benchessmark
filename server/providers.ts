@@ -65,12 +65,17 @@ interface OpcoesEscolha {
   sinal?: AbortSignal;
 }
 
-function cabecalhos(provedor: ProvedorInterno): Record<string, string> {
+/** Mensagem de quando o provedor responde 401/403; `conectarComChave` reconhece por ela. */
+export const MENSAGEM_CHAVE_RECUSADA = 'A chave de acesso foi recusada.';
+
+export function cabecalhos(provedor: ProvedorInterno): Record<string, string> {
   const h: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (provedor.chave) {
     if (provedor.autenticacao === 'x-api-key') h['X-Api-Key'] = provedor.chave;
     else if (provedor.autenticacao === 'bearer') h.Authorization = `Bearer ${provedor.chave}`;
   }
+  // Os provedores de protocolo Anthropic exigem a versão também na listagem de modelos, não só na geração.
+  if (provedor.tipo === 'anthropic' || provedor.tipo === 'minimax-anthropic') h['anthropic-version'] = '2023-06-01';
   return h;
 }
 
@@ -138,15 +143,48 @@ function fallbackCatalogo(provedor: ProvedorInterno): ModeloAdministrativo[] {
   return [];
 }
 
+/** A lista da OpenRouter passa de 1 MiB (cerca de 0,9 MB em 2026-12); o padrão de fetchProtegido a derrubaria. */
+const MAXIMO_BYTES_LISTA_OPENROUTER = 4 * 1024 * 1024;
+/** Páginas de /v1/models da Anthropic: 1000 por página e no máximo 5 páginas. */
+const MODELOS_POR_PAGINA_ANTHROPIC = 1000;
+const MAXIMO_PAGINAS_ANTHROPIC = 5;
+
+async function lerListaDeModelos(provedor: ProvedorInterno, endereco: string): Promise<unknown> {
+  const resposta = await fetchProtegido(endereco, {
+    headers: cabecalhos(provedor),
+    timeoutMs: provedor.tempoLimiteMs,
+    tipo: provedor.tipo,
+    maximoBytes: provedor.tipo === 'openrouter' ? MAXIMO_BYTES_LISTA_OPENROUTER : undefined
+  });
+  if (resposta.status === 401 || resposta.status === 403) throw new Error(MENSAGEM_CHAVE_RECUSADA);
+  if (resposta.status < 200 || resposta.status >= 300) throw new Error(`O provedor respondeu com o código ${resposta.status}.`);
+  return resposta.dados;
+}
+
+/**
+ * GET /v1/models da Anthropic devolve `{ data, first_id, has_more, last_id }`; a página seguinte é pedida com `after_id=<last_id>`.
+ * `limit` vai de 1 a 1000 (padrão 20). Doc: https://platform.claude.com/docs/en/api/models/list
+ */
+async function lerModelosAnthropic(provedor: ProvedorInterno, enderecoBase: string): Promise<unknown> {
+  const itens: unknown[] = [];
+  let endereco = `${enderecoBase}?limit=${MODELOS_POR_PAGINA_ANTHROPIC}`;
+  for (let pagina = 0; pagina < MAXIMO_PAGINAS_ANTHROPIC; pagina += 1) {
+    const dados = await lerListaDeModelos(provedor, endereco);
+    const objeto = dados && typeof dados === 'object' ? dados as Record<string, unknown> : {};
+    if (Array.isArray(objeto.data)) itens.push(...objeto.data);
+    const ultimo = objeto.last_id;
+    if (objeto.has_more !== true || typeof ultimo !== 'string' || !ultimo) break;
+    endereco = `${enderecoBase}?limit=${MODELOS_POR_PAGINA_ANTHROPIC}&after_id=${encodeURIComponent(ultimo)}`;
+  }
+  return { data: itens };
+}
+
 export async function buscarModelos(provedor: ProvedorInterno, permitirFallback = true): Promise<{ modelos: ModeloAdministrativo[]; usouFallback: boolean }> {
   if (provedor.autenticacao !== 'nenhuma' && !provedor.chave) throw new Error('Informe a chave de acesso antes de buscar os modelos.');
   try {
-    const resposta = await fetchProtegido(juntarUrl(provedor.baseUrl, provedor.caminhoModelos), {
-      headers: cabecalhos(provedor), timeoutMs: provedor.tempoLimiteMs, tipo: provedor.tipo
-    });
-    if (resposta.status === 401 || resposta.status === 403) throw new Error('A chave de acesso foi recusada.');
-    if (resposta.status < 200 || resposta.status >= 300) throw new Error(`O provedor respondeu com o código ${resposta.status}.`);
-    const modelos = normalizarModelos(resposta.dados, provedor);
+    const endereco = juntarUrl(provedor.baseUrl, provedor.caminhoModelos);
+    const dados = provedor.tipo === 'anthropic' ? await lerModelosAnthropic(provedor, endereco) : await lerListaDeModelos(provedor, endereco);
+    const modelos = normalizarModelos(dados, provedor);
     if (!modelos.length) throw new Error('O provedor não retornou uma lista de modelos reconhecível.');
     return { modelos, usouFallback: false };
   } catch (erro) {
@@ -399,6 +437,20 @@ function promptBase(entrada: EntradaJogada & { candidatos: CandidatoModelo[]; ta
   return { sistema, usuario };
 }
 
+/**
+ * Campos de geração da OpenAI (Chat Completions), conferidos na doc oficial em 2026-12-05:
+ * - https://developers.openai.com/api/reference/resources/chat (Create chat completion): `max_tokens` está obsoleto em favor de
+ *   `max_completion_tokens` e não é compatível com os modelos da série o; `max_completion_tokens` vale para todos;
+ * - https://developers.openai.com/api/docs/guides/latest-model: ao usar gpt-6.2-astra ou gpt-6.2-sol no Chat Completions,
+ *   omitir `temperature`, `top_p`, `logprobs` e `top_logprobs`.
+ * Outros modelos da OpenAI mantêm a `temperature`; a doc consultada não a restringe para eles.
+ */
+function ajustarCorpoOpenAI(corpo: Record<string, unknown>, modeloId: string): void {
+  corpo.max_completion_tokens = corpo.max_tokens;
+  delete corpo.max_tokens;
+  if (/^gpt-6\.2-(astra|sol)(-|$)/i.test(modeloId)) delete corpo.temperature;
+}
+
 export interface PedidoGeracaoModelo {
   cabecalhos: Record<string, string>;
   corpo: Record<string, unknown>;
@@ -427,6 +479,7 @@ export function montarPedidoGeracao(
       messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }]
     };
     if (stepRaciocinioAlto) corpo.reasoning_effort = 'high';
+    if (provedor.tipo === 'openai') ajustarCorpoOpenAI(corpo, modelo.id);
   } else if (modelo.protocolo === 'openai-responses') {
     corpo = {
       model: modelo.id,
@@ -467,7 +520,7 @@ async function gerarTexto(
   const resposta = await fetchProtegido(endereco, {
     method: 'POST', headers: pedido.cabecalhos, body: JSON.stringify(pedido.corpo), timeoutMs: provedor.tempoLimiteMs, tipo: provedor.tipo, sinal
   });
-  if (resposta.status === 401 || resposta.status === 403) throw new Error('A chave de acesso foi recusada.');
+  if (resposta.status === 401 || resposta.status === 403) throw new Error(MENSAGEM_CHAVE_RECUSADA);
   if (resposta.status < 200 || resposta.status >= 300) throw new Error(`O provedor respondeu com o código ${resposta.status}.`);
   if (respostaTruncada(resposta.dados, modelo.protocolo)) throw new Error('A resposta do modelo terminou antes de completar o JSON.');
   const texto = textoResposta(resposta.dados, modelo.protocolo);
