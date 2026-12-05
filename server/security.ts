@@ -16,24 +16,52 @@ function privado(ip: string): boolean {
   return ip.startsWith('169.254.') || minusculo.startsWith('fc') || minusculo.startsWith('fd') || minusculo.startsWith('fe80:') || ip === '0.0.0.0';
 }
 
+/** `::ffff:a.b.c.d` (IPv4 mapeado em IPv6) vira `a.b.c.d`; o resto só perde colchetes e caixa alta. */
+function semMapeamento(ip: string): string {
+  const normalizado = ip.replace(/^\[|\]$/g, '').toLowerCase();
+  const mapeado = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(normalizado);
+  if (mapeado) return mapeado[1];
+  // O WHATWG URL reescreve `::ffff:169.254.169.254` como `::ffff:a9fe:a9fe`.
+  const hexa = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalizado);
+  if (hexa) {
+    const [alto, baixo] = [parseInt(hexa[1], 16), parseInt(hexa[2], 16)];
+    return [alto >> 8, alto & 255, baixo >> 8, baixo & 255].join('.');
+  }
+  return normalizado;
+}
+
+/**
+ * Bloqueado para qualquer tipo, inclusive o endpoint próprio: link-local (onde moram os metadados de nuvem, 169.254.169.254),
+ * o endereço "qualquer" e o metadado IPv6 da AWS.
+ */
+function sempreBloqueado(ip: string): boolean {
+  const n = semMapeamento(ip);
+  if (n.startsWith('169.254.') || n === '0.0.0.0' || n === '::' || n === 'fd00:ec2::254') return true;
+  return /^fe[89ab][0-9a-f]:/.test(n);
+}
+
 export async function validarEndereco(valor: string, tipo: TipoProvedor): Promise<URL> {
   let url: URL;
   try { url = new URL(valor); } catch { throw new Error('O endereço da API não é válido.'); }
   if (!['https:', 'http:'].includes(url.protocol)) throw new Error('O protocolo do endereço não é permitido.');
   if (url.username || url.password) throw new Error('Não coloque credenciais no endereço da API.');
-  if (url.hostname === '169.254.169.254' || url.hostname === 'metadata.google.internal') throw new Error('Esse endereço foi bloqueado por segurança.');
-  if (url.protocol === 'http:' && !loopback(url.hostname)) throw new Error('Endereços remotos precisam usar HTTPS.');
+  if (url.hostname === 'metadata.google.internal' || sempreBloqueado(url.hostname)) throw new Error('Esse endereço foi bloqueado por segurança.');
+  // Endpoint próprio: o dono (único que configura) pode usar http e a rede dele; a tela avisa que a chave vai sem criptografia.
+  const proprio = tipo === 'personalizado';
+  if (url.protocol === 'http:' && !loopback(url.hostname) && !proprio) throw new Error('Endereços remotos precisam usar HTTPS.');
   if (loopback(url.hostname)) {
-    if (tipo !== 'llamacpp' && tipo !== 'personalizado') throw new Error('Somente provedores locais ou personalizados podem usar o endereço local.');
+    if (tipo !== 'llamacpp' && !proprio) throw new Error('Somente provedores locais ou personalizados podem usar o endereço local.');
     return url;
   }
+  const host = url.hostname.replace(/^\[|\]$/g, '');
   let enderecos: Array<{ address: string }>;
   try {
-    enderecos = isIP(url.hostname) ? [{ address: url.hostname }] : await lookup(url.hostname, { all: true });
+    enderecos = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
   } catch {
     throw new Error('Não foi possível resolver o endereço do provedor.');
   }
-  if (enderecos.some(item => privado(item.address))) throw new Error('O endereço aponta para uma rede privada não autorizada.');
+  if (enderecos.some(item => sempreBloqueado(item.address))) throw new Error('Esse endereço foi bloqueado por segurança.');
+  if (!proprio && enderecos.some(item => privado(semMapeamento(item.address)))) throw new Error('O endereço aponta para uma rede privada não autorizada.');
   return url;
 }
 
