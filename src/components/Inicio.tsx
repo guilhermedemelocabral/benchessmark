@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { EstadoConfiguracao, ModoJogo, PartidaArquivada, Preferencias } from '../types';
-import { adminAutenticado, autenticarAdmin } from '../lib/adminAuth';
+import { adminAutenticado, validarTokenAdmin } from '../lib/adminAuth';
 import { Icone } from './Icone';
 import { Peca } from './Peca';
 
@@ -23,17 +23,17 @@ interface InicioProps {
   aoAbrirConectar?: () => void;
 }
 
-const modos: Array<{
+interface ModoInicio {
   id: ModoJogo;
-  numero: string;
   titulo: string;
   subtitulo: string;
   descricao: string;
   icone: 'pessoas' | 'xadrez' | 'modelo' | 'servidor' | 'olho' | 'teste';
-}> = [
+}
+
+const modos: ModoInicio[] = [
   {
     id: 'classico',
-    numero: '01',
     titulo: 'Jogador vs CPU',
     subtitulo: 'Contra o computador',
     descricao: 'Enfrente o Stockfish no servidor. Escolha só o nível de dificuldade.',
@@ -41,7 +41,6 @@ const modos: Array<{
   },
   {
     id: 'online',
-    numero: '02',
     titulo: 'Jogador vs Jogador online',
     subtitulo: 'Multiplayer',
     descricao: 'Entre na sala, desafie quem estiver conectado e jogue em tempo real.',
@@ -49,7 +48,6 @@ const modos: Array<{
   },
   {
     id: 'local',
-    numero: '03',
     titulo: 'Jogador vs Jogador local',
     subtitulo: 'Mesmo dispositivo',
     descricao: 'Duas pessoas no mesmo aparelho, com relógios e orientação ajustável.',
@@ -57,13 +55,21 @@ const modos: Array<{
   },
   {
     id: 'duelo-motores',
-    numero: '04',
     titulo: 'CPU vs CPU',
     subtitulo: 'Assista ao confronto',
     descricao: 'Dois níveis de Stockfish jogam entre si. Você só observa.',
     icone: 'servidor'
   }
 ];
+
+/** Partida avulsa contra um modelo liberado pelo dono, com o limite por endereço. Séries, duelos e Benchessmark ficam no laboratório. */
+const modoContraIa: ModoInicio = {
+  id: 'modelo',
+  titulo: 'Contra a IA',
+  subtitulo: 'Modelo de linguagem',
+  descricao: 'Enfrente um dos modelos de IA liberados pelo dono deste servidor.',
+  icone: 'modelo'
+};
 
 export function Inicio({
   preferencias,
@@ -87,20 +93,33 @@ export function Inicio({
   const [pedirSenha, setPedirSenha] = useState(false);
   const [senha, setSenha] = useState('');
   const [erroSenha, setErroSenha] = useState('');
+  const [conferindoSenha, setConferindoSenha] = useState(false);
   const semIa = estadoConfiguracao !== null && !estadoConfiguracao.temModeloUtilizavel;
+  // "Contra a IA" logo depois do Stockfish, só quando há modelo para jogar.
+  const modosVisiveis = estadoConfiguracao?.temModeloUtilizavel ? [modos[0], modoContraIa, ...modos.slice(1)] : modos;
   // Pode configurar: pedido feito no próprio servidor ou dono que já entrou com o token nesta aba.
   const podeConfigurar = Boolean(estadoConfiguracao?.servidorLocal || adminAutenticado());
 
-  function confirmarAdmin(e?: FormEvent) {
+  /** Spec §2: o token só é guardado depois que o servidor o aceita (`validarTokenAdmin`). */
+  async function confirmarAdmin(e?: FormEvent) {
     e?.preventDefault();
-    if (autenticarAdmin(senha)) {
+    const valor = senha;
+    if (!valor.trim()) {
+      setErroSenha('Digite a senha de administração.');
+      return;
+    }
+    setConferindoSenha(true);
+    setErroSenha('');
+    const aceito = await validarTokenAdmin(valor);
+    setConferindoSenha(false);
+    if (aceito) {
       setSenha('');
-      setErroSenha('');
       setPedirSenha(false);
       aoAbrirAdministracao();
       return;
     }
-    setErroSenha('Senha incorreta.');
+    setSenha('');
+    setErroSenha('O servidor recusou essa senha. Confira o valor de TOKEN_ADMINISTRATIVO no .env.');
   }
 
   function escolher(modo: ModoJogo) {
@@ -259,9 +278,9 @@ export function Inicio({
           <h2 id="titulo-modos">Como será a próxima partida?</h2>
         </div>
         <div className="lista-modos">
-          {modos.map((modo) => (
+          {modosVisiveis.map((modo, indice) => (
             <button type="button" className="faixa-modo" key={modo.id} onClick={() => escolher(modo.id)}>
-              <span className="numero-modo">{modo.numero}</span>
+              <span className="numero-modo">{String(indice + 1).padStart(2, '0')}</span>
               <span className="icone-modo">
                 <Icone nome={modo.icone} tamanho={27} />
               </span>
@@ -322,7 +341,7 @@ export function Inicio({
             if (e.target === e.currentTarget) setPedirSenha(false);
           }}
         >
-          <form className="modal-confirmacao" role="dialog" aria-modal="true" aria-labelledby="titulo-admin-senha" onSubmit={confirmarAdmin}>
+          <form className="modal-confirmacao" role="dialog" aria-modal="true" aria-labelledby="titulo-admin-senha" onSubmit={(e) => void confirmarAdmin(e)}>
             <span className="selo-modal">
               <Icone nome="escudo" tamanho={28} />
             </span>
@@ -350,8 +369,8 @@ export function Inicio({
               <button type="button" className="botao-contorno" onClick={() => setPedirSenha(false)}>
                 Cancelar
               </button>
-              <button type="submit" className="botao-principal">
-                Entrar
+              <button type="submit" className="botao-principal" disabled={conferindoSenha}>
+                {conferindoSenha ? 'Conferindo…' : 'Entrar'}
               </button>
             </div>
           </form>

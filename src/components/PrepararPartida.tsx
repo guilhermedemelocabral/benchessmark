@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { listarMotores } from '../lib/api';
 import { CONTROLES_TEMPO } from '../lib/controles';
-import { rotuloCustoPartida } from '../lib/custos';
+import { rotuloCustoPartida, rotuloCustoSerie } from '../lib/custos';
 import { CATALOGO_NIVEIS } from '../lib/niveis';
 import type {
   ConfiguracaoJogo, Cor, EstiloModelo, LadoAutomatico, ModeloPublico, ModoJogo, MotorLocal, MotorPublico, NivelClassico, Preferencias, TipoLado
@@ -17,6 +17,11 @@ interface Props {
   aoIniciar: (config: ConfiguracaoJogo) => void;
   aoAdministrar: () => void;
   nomeJogador?: string;
+  /**
+   * Aberta pelo Início ("Contra a IA"): o visitante joga uma partida avulsa contra um modelo do dono. Sem textos de laboratório e
+   * sem o atalho da administração; séries, duelos e Benchessmark continuam só no laboratório.
+   */
+  entradaPublica?: boolean;
 }
 
 const titulos: Record<ModoJogo, { titulo: string; frase: string }> = {
@@ -28,6 +33,7 @@ const titulos: Record<ModoJogo, { titulo: string; frase: string }> = {
   benchmark: { titulo: 'Benchmark assistido', frase: 'Laboratório · série de partidas com placar.' },
   online: { titulo: 'Jogador vs Jogador online', frase: 'Use a sala multiplayer para desafiar conectados.' }
 };
+const tituloContraIa = { titulo: 'Contra a IA', frase: 'Escolha um dos modelos liberados pelo dono deste servidor.' };
 
 const niveis: Array<{ id: NivelClassico; nome: string; detalhe: string }> = CATALOGO_NIVEIS.map((n) => ({
   id: n.id,
@@ -59,7 +65,7 @@ function rotuloModelo(modelo: ModeloPublico): string {
   return `${modelo.provedor} · ${modelo.nome} — ${rotuloCustoPartida(modelo)}`;
 }
 
-export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoIniciar, aoAdministrar, nomeJogador }: Props) {
+export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoIniciar, aoAdministrar, nomeJogador, entradaPublica = false }: Props) {
   const disponiveis = useMemo(() => modelos.filter((m) => m.disponivel), [modelos]);
   const controleSalvo = preferencias?.controlePreferido;
   const controleInicial =
@@ -122,6 +128,11 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
   const modeloSelecionado = disponiveis.find((m) => m.idPublico === modeloId);
   const modeloSelA = disponiveis.find((m) => m.idPublico === modeloA);
   const modeloSelB = disponiveis.find((m) => m.idPublico === modeloB);
+  const partidasNaSerie = Math.min(32, Math.max(1, Math.round(partidasSerie || 1)));
+  // Lados da série que gastam crédito: lado A + lado B (o mesmo modelo nos dois lados conta duas vezes).
+  const ladosModeloSerie = [tipoA === 'modelo' ? modeloSelA : undefined, tipoB === 'modelo' ? modeloSelB : undefined].filter(
+    (m): m is ModeloPublico => Boolean(m)
+  );
 
   function montarLado(
     papel: 'A' | 'B',
@@ -170,8 +181,7 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
       const ladoA = montarLado('A', tA, nivelA, modeloA, estiloA, modeloSelA?.nome);
       const ladoB = montarLado('B', tB, nivelB, modeloB, estiloB, modeloSelB?.nome);
       // Duelo avulso = série de 1; benchmark = N partidas. Sempre grava no arquivo de séries.
-      const totalSerie =
-        modo === 'benchmark' ? Math.min(32, Math.max(1, Math.round(partidasSerie || 1))) : 1;
+      const totalSerie = modo === 'benchmark' ? partidasNaSerie : 1;
       const serie = {
         idSerie: crypto.randomUUID(),
         total: totalSerie,
@@ -227,6 +237,8 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
   }
 
   const duelo = modo === 'duelo-motores' || modo === 'duelo-modelos' || modo === 'benchmark';
+  const contraIaPublico = entradaPublica && modo === 'modelo';
+  const textos = contraIaPublico ? tituloContraIa : titulos[modo];
   const tiposPermitidosA: TipoLado[] =
     modo === 'duelo-modelos' ? ['modelo'] : modo === 'duelo-motores' ? ['stockfish'] : ['stockfish', 'lc0', 'modelo'];
   const tiposPermitidosB = tiposPermitidosA;
@@ -355,11 +367,13 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
                       : modo === 'benchmark'
                         ? 'LAB · SÉRIE'
                         : modo === 'modelo'
-                          ? 'LAB · MODELO'
+                          ? contraIaPublico
+                            ? 'CONTRA A IA'
+                            : 'LAB · MODELO'
                           : 'PREPARAÇÃO'}
             </span>
-            <h1>{titulos[modo].titulo}</h1>
-            <p>{titulos[modo].frase}</p>
+            <h1>{textos.titulo}</h1>
+            <p>{textos.frase}</p>
           </div>
 
           {!duelo &&
@@ -469,7 +483,7 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
                 <span>03</span>
                 <div>
                   <strong>Modelo convidado</strong>
-                  <small>Somente modelos liberados na administração</small>
+                  <small>{contraIaPublico ? 'Somente modelos liberados pelo dono deste servidor' : 'Somente modelos liberados na administração'}</small>
                 </div>
               </div>
               {disponiveis.length ? (
@@ -511,10 +525,16 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
                 <div className="estado-sem-modelos">
                   <Icone nome="modelo" tamanho={32} />
                   <strong>Nenhum modelo liberado</strong>
-                  <p>Abra a administração e libere modelos para partidas.</p>
-                  <button type="button" className="botao-contorno" onClick={aoAdministrar}>
-                    Abrir administração
-                  </button>
+                  {contraIaPublico ? (
+                    <p>O dono deste servidor ainda não liberou modelos para partidas.</p>
+                  ) : (
+                    <>
+                      <p>Abra a administração e libere modelos para partidas.</p>
+                      <button type="button" className="botao-contorno" onClick={aoAdministrar}>
+                        Abrir administração
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </section>
@@ -639,6 +659,12 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
                 </label>
               )}
             </section>
+          )}
+
+          {modo === 'benchmark' && ladosModeloSerie.length > 0 && (
+            <p className="custo-serie" aria-live="polite">
+              Custo estimado da série: {rotuloCustoSerie(partidasNaSerie, ladosModeloSerie)}
+            </p>
           )}
 
           <button

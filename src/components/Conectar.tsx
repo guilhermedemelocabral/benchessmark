@@ -13,6 +13,8 @@ import { Icone } from './Icone';
 interface Props {
   aoVoltar: () => void;
   aoAbrirAdministracao?: () => void;
+  /** Abre uma partida contra a IA (o modo "Contra a IA" do Início); aparece junto da mensagem de conexão pronta. */
+  aoJogarContraIa?: () => void;
   /** Leva o navegador à OpenRouter; padrão `window.location.assign`. */
   irPara?: (url: string) => void;
 }
@@ -28,7 +30,14 @@ interface Mensagem {
 const CAMINHO_VOLTA = '/conectar/openrouter';
 const MENSAGEM_RECOMECE = 'A volta da OpenRouter não confere com esta aba. Recomece a conexão.';
 
+const MENSAGEM_SEM_SERVIDOR = 'Não foi possível falar com o servidor.';
+
+/**
+ * Mensagem para a tela. O `fetch` rejeita com `TypeError` ("Failed to fetch", em inglês) quando a rede falha; esse vira a frase em
+ * português. As outras mensagens vêm do servidor (api.ts) e já estão em português.
+ */
 function textoDoErro(erro: unknown, padrao: string): string {
+  if (erro instanceof TypeError) return MENSAGEM_SEM_SERVIDOR;
   return erro instanceof Error && erro.message ? erro.message : padrao;
 }
 
@@ -43,7 +52,7 @@ function resumoConexao(nome: string, resultado: ResultadoConexao): string {
  * Assistente do dono para conectar uma IA: portão (local, token ou instruções), OpenRouter por OAuth (PKCE), chave colada e
  * a lista do que já está conectado. A chave só passa pelo corpo do POST; nunca vai para a URL nem para o armazenamento do navegador.
  */
-export function Conectar({ aoVoltar, aoAbrirAdministracao, irPara = (url) => window.location.assign(url) }: Props) {
+export function Conectar({ aoVoltar, aoAbrirAdministracao, aoJogarContraIa, irPara = (url) => window.location.assign(url) }: Props) {
   const [estado, setEstado] = useState<EstadoConfiguracao | null>(null);
   const [erroEstado, setErroEstado] = useState('');
   const [acesso, setAcesso] = useState<Acesso>('carregando');
@@ -52,6 +61,17 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, irPara = (url) => win
   const [ocupado, setOcupado] = useState(false);
   const [mensagem, setMensagem] = useState<Mensagem | null>(null);
   const retornoTratado = useRef(false);
+
+  /** Conexão pronta; com modelo liberado, oferece a partida contra a IA ali mesmo. */
+  function mensagemDeSucesso(nome: string, resultado: ResultadoConexao): Mensagem {
+    const jogar =
+      aoJogarContraIa && modelosLiberados(resultado.provedor) > 0 ? (
+        <button type="button" className="botao-textual" onClick={aoJogarContraIa}>
+          Jogar contra a IA
+        </button>
+      ) : undefined;
+    return { tipo: 'sucesso', texto: resumoConexao(nome, resultado), extra: jogar };
+  }
 
   async function recarregarProvedores() {
     try {
@@ -80,7 +100,7 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, irPara = (url) => win
     setOcupado(true);
     trocarCodigoOpenRouter(code, salvo.verifier)
       .then((resultado) => {
-        setMensagem({ tipo: 'sucesso', texto: resumoConexao('OpenRouter', resultado) });
+        setMensagem(mensagemDeSucesso('OpenRouter', resultado));
         void recarregarProvedores();
       })
       .catch((erro: unknown) => setMensagem({ tipo: 'erro', texto: textoDoErro(erro, MENSAGEM_RECOMECE) }))
@@ -104,7 +124,7 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, irPara = (url) => win
         setAcesso(e.servidorLocal ? 'liberado' : 'instrucoes');
       })
       .catch((erro: unknown) => {
-        if (ativo) setErroEstado(textoDoErro(erro, 'Não foi possível falar com o servidor.'));
+        if (ativo) setErroEstado(textoDoErro(erro, MENSAGEM_SEM_SERVIDOR));
       });
     return () => {
       ativo = false;
@@ -120,7 +140,7 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, irPara = (url) => win
     setMensagem(null);
     try {
       const resultado = await conectarChave(tipo, chave, baseUrl);
-      setMensagem({ tipo: 'sucesso', texto: resumoConexao(resultado.provedor.nome, resultado) });
+      setMensagem(mensagemDeSucesso(resultado.provedor.nome, resultado));
       await recarregarProvedores();
     } catch (erro) {
       setMensagem({ tipo: 'erro', texto: textoDoErro(erro, 'Não foi possível conectar essa chave.') });

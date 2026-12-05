@@ -112,6 +112,94 @@ describe('cartão de IA no Início', () => {
   });
 });
 
+describe('senha da área restrita no Início (spec §2)', () => {
+  function abrirAreaRestrita(aoAbrirAdministracao = vi.fn()) {
+    render(
+      <Inicio
+        preferencias={{ ...PREFERENCIAS_PADRAO, nomeJogador: 'Ana' }}
+        existePartida={false}
+        aoEscolherModo={vi.fn()}
+        aoRetomar={vi.fn()}
+        aoAbrirAdministracao={aoAbrirAdministracao}
+        aoAbrirPreferencias={vi.fn()}
+        aoAlternarSom={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTitle('Área restrita'));
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'token-digitado' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+    return aoAbrirAdministracao;
+  }
+
+  it('token recusado pelo servidor (403): mostra o erro, não guarda nada e não abre a administração', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ mensagem: 'Senha de administração inválida ou ausente.' }, { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const aoAbrirAdministracao = abrirAreaRestrita();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/recusou/);
+    expect(aoAbrirAdministracao).not.toHaveBeenCalled();
+    expect(adminAutenticado()).toBe(false);
+    expect(sessionStorage.length).toBe(0);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['x-token-administrativo']).toBe('token-digitado');
+  });
+
+  it('token aceito (200): guarda e abre a administração', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ provedores: [] })));
+    const aoAbrirAdministracao = abrirAreaRestrita();
+    await waitFor(() => expect(aoAbrirAdministracao).toHaveBeenCalledTimes(1));
+    expect(tokenAdmin()).toBe('token-digitado');
+  });
+});
+
+describe('modo "Contra a IA" no Início (Ruling R14)', () => {
+  it('com modelo utilizável, o Início mostra "Contra a IA" a qualquer visitante e abre o modo modelo', () => {
+    const aoEscolherModo = vi.fn();
+    render(
+      <Inicio
+        preferencias={{ ...PREFERENCIAS_PADRAO, nomeJogador: 'Ana' }}
+        existePartida={false}
+        estadoConfiguracao={{ ...ESTADO_LOCAL, temModeloUtilizavel: true, servidorLocal: false, tokenAdministrativoDefinido: true }}
+        aoEscolherModo={aoEscolherModo}
+        aoRetomar={vi.fn()}
+        aoAbrirAdministracao={vi.fn()}
+        aoAbrirPreferencias={vi.fn()}
+        aoAlternarSom={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Contra a IA/ }));
+    expect(aoEscolherModo).toHaveBeenCalledWith('modelo');
+  });
+
+  it('sem modelo utilizável (ou sem resposta do servidor), o Início esconde "Contra a IA"', () => {
+    renderizarInicio(ESTADO_LOCAL);
+    expect(screen.queryByRole('button', { name: /Contra a IA/ })).toBeNull();
+    cleanup();
+    renderizarInicio(null);
+    expect(screen.queryByRole('button', { name: /Contra a IA/ })).toBeNull();
+  });
+
+  it('a entrada do visitante abre uma partida só, sem controles de série, benchmark ou laboratório', () => {
+    const aoIniciar = vi.fn();
+    render(
+      <PrepararPartida modo="modelo" entradaPublica modelos={[modeloPublico()]} aoVoltar={vi.fn()} aoIniciar={aoIniciar} aoAdministrar={vi.fn()} />
+    );
+    expect(screen.getByRole('heading', { name: 'Contra a IA' })).toBeInTheDocument();
+    expect(screen.queryByText(/Laboratório|LAB ·/)).toBeNull();
+    expect(screen.queryByLabelText('Partidas na série')).toBeNull();
+    expect(screen.queryByText('Inverter cores a cada partida')).toBeNull();
+    expect(screen.queryByText(/Custo estimado da série/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Iniciar série|Iniciar duelo/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Preparar tabuleiro/ }));
+    expect(aoIniciar).toHaveBeenCalledWith(expect.objectContaining({ modo: 'modelo', modeloPublicoId: 'm1' }));
+    expect(aoIniciar.mock.calls[0][0]).not.toHaveProperty('serie');
+  });
+
+  it('a entrada do visitante sem modelo não oferece a administração', () => {
+    render(<PrepararPartida modo="modelo" entradaPublica modelos={[]} aoVoltar={vi.fn()} aoIniciar={vi.fn()} aoAdministrar={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /administração/i })).toBeNull();
+  });
+});
+
 describe('tela /conectar', () => {
   it('Conectar não local sem token mostra instruções e nenhum campo de chave', async () => {
     vi.mocked(obterEstadoConfiguracao).mockResolvedValue({ ...ESTADO_LOCAL, servidorLocal: false, tokenAdministrativoDefinido: false });
@@ -184,6 +272,59 @@ describe('tela /conectar', () => {
     expect(localStorage.length).toBe(0);
     expect(JSON.stringify({ ...sessionStorage })).not.toContain('sk-teste-1234');
     expect(window.location.href).not.toContain('sk-teste-1234');
+  });
+
+  it('trocar o provedor apaga a chave colada (ela não vai para outro terceiro)', async () => {
+    render(<Conectar aoVoltar={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Colar chave' }));
+    fireEvent.change(screen.getByLabelText('Provedor'), { target: { value: 'openai' } });
+    const campo = screen.getByLabelText('Chave de API') as HTMLInputElement;
+    fireEvent.change(campo, { target: { value: 'sk-da-openai' } });
+    fireEvent.change(screen.getByLabelText('Provedor'), { target: { value: 'anthropic' } });
+    expect(campo.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Conectar chave' })).toBeDisabled();
+    expect(conectarChave).not.toHaveBeenCalled();
+  });
+
+  it('falha de rede (TypeError do fetch) aparece em português, não "Failed to fetch"', async () => {
+    vi.mocked(conectarChave).mockRejectedValue(new TypeError('Failed to fetch'));
+    render(<Conectar aoVoltar={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Colar chave' }));
+    fireEvent.change(screen.getByLabelText('Provedor'), { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('Chave de API'), { target: { value: 'sk-teste-1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar chave' }));
+    expect(await screen.findByText('Não foi possível falar com o servidor.')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  });
+
+  it('falha de rede ao ler o estado do servidor também aparece em português', async () => {
+    vi.mocked(obterEstadoConfiguracao).mockRejectedValue(new TypeError('Failed to fetch'));
+    render(<Conectar aoVoltar={vi.fn()} />);
+    expect(await screen.findByText('Não foi possível falar com o servidor.')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  });
+
+  it('erro do servidor com mensagem continua mostrando a mensagem do servidor', async () => {
+    vi.mocked(conectarChave).mockRejectedValue(new Error('Chave recusada por OpenAI. Confira se copiou a chave inteira e tente de novo.'));
+    render(<Conectar aoVoltar={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Colar chave' }));
+    fireEvent.change(screen.getByLabelText('Provedor'), { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('Chave de API'), { target: { value: 'sk-teste-1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar chave' }));
+    expect(await screen.findByText(/Chave recusada por OpenAI/)).toBeInTheDocument();
+  });
+
+  it('sucesso ao conectar oferece "Jogar contra a IA"', async () => {
+    const liberado = { id: 'gpt', nome: 'GPT', protocolo: 'openai-chat' as const, liberado: true, disponivel: true, manual: false, padrao: true };
+    vi.mocked(conectarChave).mockResolvedValue({ provedor: provedorConectado({ modelos: [liberado] }) });
+    const aoJogarContraIa = vi.fn();
+    render(<Conectar aoVoltar={vi.fn()} aoJogarContraIa={aoJogarContraIa} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Colar chave' }));
+    fireEvent.change(screen.getByLabelText('Provedor'), { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('Chave de API'), { target: { value: 'sk-teste-1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar chave' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Jogar contra a IA' }));
+    expect(aoJogarContraIa).toHaveBeenCalledTimes(1);
   });
 
   it('teto da OpenRouter: só aceita positivo abaixo de 1.000.000 com até 2 casas, ou vazio; o resto bloqueia e não sai da tela', async () => {
@@ -318,6 +459,42 @@ describe('custos na interface', () => {
     const modelos = [modeloPublico({ estimativa: ESTIMATIVA_SO_TETO })];
     render(<PrepararPartida modo="modelo" modelos={modelos} aoVoltar={vi.fn()} aoIniciar={vi.fn()} aoAdministrar={vi.fn()} />);
     expect(await screen.findByRole('option', { name: /GPT Régio — até US\$ 122,40 por partida$/ })).toBeInTheDocument();
+  });
+
+  it('série do benchmark assistido mostra partidas × custo (lado A + lado B) antes de "Iniciar série"', () => {
+    const modelos = [
+      modeloPublico({ estimativa: ESTIMATIVA }),
+      modeloPublico({ idPublico: 'm2', nome: 'GPT Barato', padrao: false, estimativa: { partida: { tipico: 0.05, pior: 0.2 }, casoBenchessmark: { tipico: 0, pior: 0 } } })
+    ];
+    render(<PrepararPartida modo="benchmark" modelos={modelos} aoVoltar={vi.fn()} aoIniciar={vi.fn()} aoAdministrar={vi.fn()} />);
+    // Dois lados Stockfish: nada a pagar, nenhuma linha de custo.
+    expect(screen.queryByText(/Custo estimado da série/)).toBeNull();
+    const [modeloA, modeloB] = screen.getAllByRole('button', { name: 'Modelo' });
+    fireEvent.click(modeloA);
+    // Só A é modelo: 4 partidas × (US$ 0,12 a US$ 0,80).
+    expect(screen.getByText('Custo estimado da série: ~US$ 0,48 a US$ 3,20')).toBeInTheDocument();
+    fireEvent.click(modeloB);
+    // A + B: 4 × (0,12 + 0,05) a 4 × (0,80 + 0,20).
+    expect(screen.getByText('Custo estimado da série: ~US$ 0,68 a US$ 4,00')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Partidas na série'), { target: { value: '2' } });
+    expect(screen.getByText('Custo estimado da série: ~US$ 0,34 a US$ 2,00')).toBeInTheDocument();
+    // A linha fica junto do botão de rodar a série.
+    const botao = screen.getByRole('button', { name: /Iniciar série/ });
+    expect(botao.previousElementSibling).toHaveTextContent('Custo estimado da série: ~US$ 0,34 a US$ 2,00');
+  });
+
+  it('série com um lado "só teto" mostra "até"; sem preço em nenhum lado, "preço desconhecido"', () => {
+    const comTeto = [modeloPublico({ estimativa: ESTIMATIVA }), modeloPublico({ idPublico: 'm2', nome: 'GPT Teto', padrao: false, estimativa: ESTIMATIVA_SO_TETO })];
+    const primeira = render(<PrepararPartida modo="benchmark" modelos={comTeto} aoVoltar={vi.fn()} aoIniciar={vi.fn()} aoAdministrar={vi.fn()} />);
+    for (const botao of screen.getAllByRole('button', { name: 'Modelo' })) fireEvent.click(botao);
+    // 4 × (US$ 0,80 + US$ 122,40) no pior caso.
+    expect(screen.getByText('Custo estimado da série: até US$ 492,80')).toBeInTheDocument();
+    primeira.unmount();
+
+    const semPreco = [modeloPublico({ nome: 'Sem Preço A' }), modeloPublico({ idPublico: 'm2', nome: 'Sem Preço B', padrao: false })];
+    render(<PrepararPartida modo="benchmark" modelos={semPreco} aoVoltar={vi.fn()} aoIniciar={vi.fn()} aoAdministrar={vi.fn()} />);
+    for (const botao of screen.getAllByRole('button', { name: 'Modelo' })) fireEvent.click(botao);
+    expect(screen.getByText('Custo estimado da série: preço desconhecido')).toBeInTheDocument();
   });
 
   it('Benchessmark mostra "até" quando algum modelo escolhido tem só o teto', async () => {

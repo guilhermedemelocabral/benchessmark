@@ -38,7 +38,15 @@ export function AbaColarChave({ ocupado, aoConectar }: Props) {
       <div className="grade-conectar">
         <div className="campo-regio">
           <label htmlFor="campo-provedor">Provedor</label>
-          <select id="campo-provedor" value={tipo} onChange={(e) => setTipo(e.target.value as TipoProvedor)}>
+          <select
+            id="campo-provedor"
+            value={tipo}
+            onChange={(e) => {
+              setTipo(e.target.value as TipoProvedor);
+              // A chave colada é de um provedor: trocar o provedor a apaga, para ela não ir a outro terceiro.
+              setChave('');
+            }}
+          >
             {PROVEDORES_CONECTAVEIS.map((p) => (
               <option key={p.tipo} value={p.tipo}>
                 {p.nome}

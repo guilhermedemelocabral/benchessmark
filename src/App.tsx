@@ -220,6 +220,8 @@ export function App() {
   const [nicknameLogin, setNicknameLogin] = useState('');
   const [tokenAgente, setTokenAgente] = useState<string | null>(() => boot.tokenAgente);
   const [estadoConfiguracao, setEstadoConfiguracao] = useState<EstadoConfiguracao | null>(null);
+  // Preparação aberta pelo laboratório da administração (textos de laboratório) ou pelo Início (entrada pública).
+  const [preparoDoLab, setPreparoDoLab] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.tema = preferencias.tema;
@@ -386,10 +388,21 @@ export function App() {
       return;
     }
     setModo(novoModo);
+    setPreparoDoLab(false);
     setRestaurada(null);
     setResumoSerie(null);
     setSerieFinal(null);
     setTela('preparar');
+  }
+  /** Do /conectar direto para "Contra a IA": busca a lista nova antes, porque a preparação escolhe o modelo padrão ao abrir. */
+  function jogarContraIa() {
+    void listarModelosPublicos()
+      .then(setModelos)
+      .catch(() => undefined)
+      .finally(() => {
+        if (window.location.pathname !== '/') window.history.pushState({}, '', '/');
+        abrirModo('modelo');
+      });
   }
   function iniciar(nova: ConfiguracaoJogo) {
     apagarPartida(preferencias.nomeJogador);
@@ -530,7 +543,11 @@ export function App() {
         />
       )}
       {tela === 'conectar' && (
-        <Conectar aoVoltar={() => navegar('inicio')} aoAbrirAdministracao={() => navegar('administracao')} />
+        <Conectar
+          aoVoltar={() => navegar('inicio')}
+          aoAbrirAdministracao={() => navegar('administracao')}
+          aoJogarContraIa={jogarContraIa}
+        />
       )}
       {tela === 'sala' && preferencias.nomeJogador && (
         <Sala
@@ -548,6 +565,7 @@ export function App() {
           aoIniciar={iniciar}
           aoAdministrar={() => navegar('administracao')}
           nomeJogador={preferencias.nomeJogador}
+          entradaPublica={!preparoDoLab}
         />
       )}
       {tela === 'partida' && configuracao && (
@@ -625,6 +643,7 @@ export function App() {
           }}
           aoAbrirLab={(modoLab) => {
             setModo(modoLab);
+            setPreparoDoLab(true);
             setRestaurada(null);
             setResumoSerie(null);
             setSerieFinal(null);

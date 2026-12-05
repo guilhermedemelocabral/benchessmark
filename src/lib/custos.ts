@@ -39,11 +39,11 @@ export function rotuloCustoPartida(modelo: ModeloPublico): string {
 }
 
 /**
- * Custo de rodar `casos` casos do Benchessmark em cada um dos `modelos`. Modelo sem preço não entra na soma e é avisado;
- * se nenhum tem preço, o total é "preço desconhecido". Se algum modelo com preço tem só o teto, o total também mostra só o teto.
+ * `vezes` repetições de cada modelo da lista, somadas. Modelo sem preço não entra na soma e é avisado; se nenhum tem preço, o total é
+ * "preço desconhecido". Se algum modelo com preço tem só o teto, o total também mostra só o teto.
  */
-export function rotuloCustoBenchessmark(casos: number, modelos: ModeloPublico[]): string {
-  const faixas = modelos.flatMap(modelo => (modelo.estimativa ? [multiplicarFaixa(casos, modelo.estimativa.casoBenchessmark)] : []));
+function rotuloSoma(vezes: number, modelos: ModeloPublico[], faixaDe: (estimativa: NonNullable<ModeloPublico['estimativa']>) => FaixaUsd): string {
+  const faixas = modelos.flatMap(modelo => (modelo.estimativa ? [multiplicarFaixa(vezes, faixaDe(modelo.estimativa))] : []));
   if (!faixas.length) return PRECO_DESCONHECIDO;
   const total = formatarFaixaUsd({
     tipico: faixas.reduce((soma, faixa) => soma + faixa.tipico, 0),
@@ -52,4 +52,17 @@ export function rotuloCustoBenchessmark(casos: number, modelos: ModeloPublico[])
   });
   const semPreco = modelos.length - faixas.length;
   return semPreco ? `${total} (sem preço: ${semPreco} ${semPreco === 1 ? 'modelo' : 'modelos'})` : total;
+}
+
+/** Custo de rodar `casos` casos do Benchessmark em cada um dos `modelos`. */
+export function rotuloCustoBenchessmark(casos: number, modelos: ModeloPublico[]): string {
+  return rotuloSoma(casos, modelos, estimativa => estimativa.casoBenchessmark);
+}
+
+/**
+ * Custo de uma série de `partidas` partidas: soma o custo da partida de cada lado que é modelo (lado A + lado B; o mesmo modelo nos
+ * dois lados conta duas vezes, porque joga pelos dois).
+ */
+export function rotuloCustoSerie(partidas: number, ladosModelo: ModeloPublico[]): string {
+  return rotuloSoma(partidas, ladosModelo, estimativa => estimativa.partida);
 }
