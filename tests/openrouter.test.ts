@@ -320,4 +320,18 @@ describe('POST /api/administracao/openrouter/trocar', () => {
     expect(registrado).not.toContain('codigo-123');
     expect(registrado).not.toContain(VERIFIER_RFC);
   });
+
+  it('a OpenRouter recusar a chave recém-criada → 401 pedindo para recomeçar (não "copiou a chave"), e nada é gravado', async () => {
+    vi.stubGlobal('fetch', (async (url: string | URL | Request) => {
+      const alvo = String(url);
+      if (alvo === 'https://openrouter.ai/api/v1/auth/keys') return Response.json({ key: CHAVE_OPENROUTER });
+      if (alvo === 'https://openrouter.ai/api/v1/key') return Response.json({ error: { message: 'No auth credentials found' } }, { status: 401 });
+      return new Response('não esperado', { status: 500 });
+    }) as typeof fetch);
+    const r = await request(app).post(rota).send({ code: 'codigo-123', codeVerifier: VERIFIER_RFC });
+    expect(r.status).toBe(401);
+    expect(r.body.mensagem).toBe('A OpenRouter recusou a chave criada. Recomece a conexão.');
+    expect(lerBanco().provedores.find(p => p.tipo === 'openrouter')?.chave).toBeUndefined();
+    expect(JSON.stringify(r.body)).not.toContain(CHAVE_OPENROUTER);
+  });
 });

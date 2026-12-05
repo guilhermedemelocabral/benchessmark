@@ -306,6 +306,21 @@ export interface ProvedorAdministrativo {
   atualizadoEm?: string;
 }
 
+/** Resposta pública de `GET /api/configuracao/estado`: decide o cartão do Início e o portão de /conectar. Sem segredo. */
+export interface EstadoConfiguracao {
+  temModeloUtilizavel: boolean;
+  servidorLocal: boolean;
+  tokenAdministrativoDefinido: boolean;
+  https: boolean;
+  limiteJogadasModeloMinuto: number;
+}
+
+/** Resposta de conectar por chave colada ou pela troca da OpenRouter: só o provedor mascarado e, às vezes, um aviso. */
+export interface ResultadoConexao {
+  provedor: ProvedorAdministrativo;
+  aviso?: string;
+}
+
 export interface ProvedorEditavel extends Omit<ProvedorAdministrativo, 'chaveConfigurada' | 'chaveMascarada'> {
   chave?: string;
 }

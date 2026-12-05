@@ -8,6 +8,7 @@ interface Props {
   aoVoltar: () => void;
   aoAbrirLab?: (modo: ModoJogo) => void;
   aoAbrirBenchessmark?: () => void;
+  aoAbrirConectar?: () => void;
 }
 
 interface Preset {
@@ -57,7 +58,7 @@ function ordenarModelos(modelos: ModeloAdministrativo[]) {
   );
 }
 
-export function Administracao({ aoVoltar, aoAbrirLab, aoAbrirBenchessmark }: Props) {
+export function Administracao({ aoVoltar, aoAbrirLab, aoAbrirBenchessmark, aoAbrirConectar }: Props) {
   const [liberado, setLiberado] = useState(() => adminAutenticado());
   const [senha, setSenha] = useState('');
   const [erroSenha, setErroSenha] = useState('');
@@ -343,12 +344,17 @@ export function Administracao({ aoVoltar, aoAbrirLab, aoAbrirBenchessmark }: Pro
 
       <section className="intro-administracao">
         <div>
-          <span>PORTAL INTERNO</span>
+          <span>CONFIGURAÇÃO DESTE SERVIDOR</span>
           <h1>Administração e laboratório</h1>
           <p>
-            O menu público só mostra modos de jogo clássicos. Modelos de linguagem e benchmarks ficam aqui — ainda em
-            teste, não são feature pública.
+            Provedores, chaves e modelos de linguagem deste servidor, com os testes de modelos e o Benchessmark. Para conectar
+            uma IA em poucos passos, use o assistente.
           </p>
+          {aoAbrirConectar && (
+            <button type="button" className="botao-principal botao-assistente" onClick={aoAbrirConectar}>
+              Conectar IA (assistente)
+            </button>
+          )}
         </div>
         <div className="aviso-seguranca">
           <Icone nome="escudo" />

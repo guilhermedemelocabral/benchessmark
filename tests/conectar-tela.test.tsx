@@ -1,0 +1,263 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EstadoConfiguracao, ProvedorAdministrativo } from '../src/types';
+
+// A tela fala com o servidor só por api.ts; aqui cada função vira um dublê.
+vi.mock('../src/lib/api', () => ({
+  obterEstadoConfiguracao: vi.fn(),
+  conectarChave: vi.fn(),
+  trocarCodigoOpenRouter: vi.fn(),
+  desconectarChave: vi.fn(),
+  listarProvedores: vi.fn()
+}));
+
+import { conectarChave, desconectarChave, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter } from '../src/lib/api';
+import { adminAutenticado, tokenAdmin, validarTokenAdmin } from '../src/lib/adminAuth';
+import { guardarPkce, lerPkce } from '../src/lib/pkce';
+import { PREFERENCIAS_PADRAO } from '../src/lib/storage';
+import { Conectar } from '../src/components/Conectar';
+import { Inicio } from '../src/components/Inicio';
+
+const ESTADO_LOCAL: EstadoConfiguracao = {
+  temModeloUtilizavel: false,
+  servidorLocal: true,
+  tokenAdministrativoDefinido: false,
+  https: false,
+  limiteJogadasModeloMinuto: 30
+};
+
+function provedorConectado(parcial: Partial<ProvedorAdministrativo> = {}): ProvedorAdministrativo {
+  return {
+    id: 'p1',
+    nome: 'OpenAI',
+    tipo: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    ativo: true,
+    autenticacao: 'bearer',
+    caminhoModelos: '/models',
+    caminhoGeracao: '/chat/completions',
+    tempoLimiteMs: 30000,
+    chaveConfigurada: true,
+    chaveMascarada: '••••1234',
+    modelos: [],
+    ...parcial
+  };
+}
+
+function renderizarInicio(estado: EstadoConfiguracao | null, aoAbrirConectar = vi.fn()) {
+  render(
+    <Inicio
+      preferencias={{ ...PREFERENCIAS_PADRAO, nomeJogador: 'Ana' }}
+      existePartida={false}
+      estadoConfiguracao={estado}
+      aoAbrirConectar={aoAbrirConectar}
+      aoEscolherModo={vi.fn()}
+      aoRetomar={vi.fn()}
+      aoAbrirAdministracao={vi.fn()}
+      aoAbrirPreferencias={vi.fn()}
+      aoAlternarSom={vi.fn()}
+    />
+  );
+  return aoAbrirConectar;
+}
+
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+  window.history.replaceState({}, '', '/conectar');
+  vi.mocked(obterEstadoConfiguracao).mockResolvedValue(ESTADO_LOCAL);
+  vi.mocked(listarProvedores).mockResolvedValue([]);
+  vi.mocked(conectarChave).mockReset();
+  vi.mocked(trocarCodigoOpenRouter).mockReset();
+  vi.mocked(desconectarChave).mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('cartão de IA no Início', () => {
+  it('Início sem IA e servidor local mostra botão Conectar IA', () => {
+    const aoAbrirConectar = renderizarInicio(ESTADO_LOCAL);
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar IA' }));
+    expect(aoAbrirConectar).toHaveBeenCalledTimes(1);
+  });
+
+  it('Início sem IA e visitante mostra "O dono deste servidor ainda não conectou uma IA" sem botão', () => {
+    renderizarInicio({ ...ESTADO_LOCAL, servidorLocal: false, tokenAdministrativoDefinido: true });
+    expect(screen.getByText('O dono deste servidor ainda não conectou uma IA')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Conectar IA' })).toBeNull();
+  });
+
+  it('Início com IA conectada não mostra o cartão', () => {
+    renderizarInicio({ ...ESTADO_LOCAL, temModeloUtilizavel: true });
+    expect(screen.queryByRole('button', { name: 'Conectar IA' })).toBeNull();
+    expect(screen.queryByText('O dono deste servidor ainda não conectou uma IA')).toBeNull();
+  });
+});
+
+describe('tela /conectar', () => {
+  it('Conectar não local sem token mostra instruções e nenhum campo de chave', async () => {
+    vi.mocked(obterEstadoConfiguracao).mockResolvedValue({ ...ESTADO_LOCAL, servidorLocal: false, tokenAdministrativoDefinido: false });
+    const { container } = render(<Conectar aoVoltar={vi.fn()} />);
+    expect(await screen.findByText(/TOKEN_ADMINISTRATIVO=/)).toBeInTheDocument();
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.queryByLabelText(/chave de api/i)).toBeNull();
+    expect(listarProvedores).not.toHaveBeenCalled();
+  });
+
+  it('não local mostra o aviso de visitantes com o limite por minuto do servidor', async () => {
+    vi.mocked(obterEstadoConfiguracao).mockResolvedValue({
+      ...ESTADO_LOCAL,
+      servidorLocal: false,
+      tokenAdministrativoDefinido: true,
+      limiteJogadasModeloMinuto: 12
+    });
+    render(<Conectar aoVoltar={vi.fn()} />);
+    expect(
+      await screen.findByText('Visitantes deste servidor jogam usando a sua chave, até 12 jogadas por minuto por endereço.')
+    ).toBeInTheDocument();
+  });
+
+  it('retorno /conectar/openrouter com state divergente mostra "Recomece a conexão" e não chama trocarCodigoOpenRouter', async () => {
+    guardarPkce({ verifier: 'verificador-da-aba', state: 'estado-certo' });
+    window.history.replaceState({}, '', '/conectar/openrouter?code=codigo-123&state=estado-outro');
+    render(<Conectar aoVoltar={vi.fn()} />);
+    expect(await screen.findByText(/Recomece a conexão/)).toBeInTheDocument();
+    expect(trocarCodigoOpenRouter).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe('/conectar');
+    expect(window.location.search).toBe('');
+    expect(lerPkce()).toBeNull();
+  });
+
+  it('retorno sem nada guardado na aba também pede para recomeçar, sem trocar', async () => {
+    window.history.replaceState({}, '', '/conectar/openrouter?code=codigo-123&state=estado-certo');
+    render(<Conectar aoVoltar={vi.fn()} />);
+    expect(await screen.findByText(/Recomece a conexão/)).toBeInTheDocument();
+    expect(trocarCodigoOpenRouter).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
+  });
+
+  it('retorno com state certo troca o código com o verifier da aba e mostra o aviso da troca', async () => {
+    guardarPkce({ verifier: 'verificador-da-aba', state: 'estado-certo' });
+    window.history.replaceState({}, '', '/conectar/openrouter?code=codigo-123&state=estado-certo');
+    vi.mocked(trocarCodigoOpenRouter).mockResolvedValue({
+      provedor: provedorConectado({ tipo: 'openrouter', nome: 'OpenRouter' }),
+      aviso: 'Não deu para conferir a chave agora; ela será testada na primeira jogada.'
+    });
+    render(<Conectar aoVoltar={vi.fn()} />);
+    expect(await screen.findByText(/ela será testada na primeira jogada/)).toBeInTheDocument();
+    expect(trocarCodigoOpenRouter).toHaveBeenCalledTimes(1);
+    expect(trocarCodigoOpenRouter).toHaveBeenCalledWith('codigo-123', 'verificador-da-aba');
+    expect(window.location.search).toBe('');
+    expect(lerPkce()).toBeNull();
+  });
+
+  it('colar chave chama conectarChave com o tipo escolhido e limpa o campo', async () => {
+    vi.mocked(conectarChave).mockResolvedValue({ provedor: provedorConectado() });
+    render(<Conectar aoVoltar={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Colar chave' }));
+    expect(screen.getByText(/sem teto de gasto: crie no provedor uma chave com limite/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Provedor'), { target: { value: 'openai' } });
+    const campo = screen.getByLabelText('Chave de API') as HTMLInputElement;
+    expect(campo.type).toBe('password');
+    fireEvent.change(campo, { target: { value: 'sk-teste-1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar chave' }));
+    await waitFor(() => expect(conectarChave).toHaveBeenCalledWith('openai', 'sk-teste-1234', undefined));
+    expect(campo.value).toBe('');
+    expect(localStorage.length).toBe(0);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain('sk-teste-1234');
+    expect(window.location.href).not.toContain('sk-teste-1234');
+  });
+
+  it('teto da OpenRouter: só aceita positivo abaixo de 1.000.000 com até 2 casas, ou vazio; o resto bloqueia e não sai da tela', async () => {
+    const irPara = vi.fn();
+    render(<Conectar aoVoltar={vi.fn()} irPara={irPara} />);
+    const teto = (await screen.findByLabelText('Teto de gasto (US$)')) as HTMLInputElement;
+    expect(teto.value).toBe('5');
+    const botao = screen.getByRole('button', { name: 'Conectar com OpenRouter' });
+
+    for (const invalido of ['0', '-1', '1000000', '5.123', '2,555', 'abc', '1e3']) {
+      fireEvent.change(teto, { target: { value: invalido } });
+      expect(screen.getByRole('alert')).toHaveTextContent(/maior que zero e menor que 1\.000\.000/);
+      expect(botao).toBeDisabled();
+      fireEvent.click(botao);
+    }
+    expect(irPara).not.toHaveBeenCalled();
+    expect(lerPkce()).toBeNull();
+
+    fireEvent.change(teto, { target: { value: '2,50' } });
+    expect(botao).toBeEnabled();
+    fireEvent.click(botao);
+    await waitFor(() => expect(irPara).toHaveBeenCalledTimes(1));
+    const destino = new URL(irPara.mock.calls[0][0] as string);
+    expect(destino.origin + destino.pathname).toBe('https://openrouter.ai/auth');
+    expect(destino.searchParams.get('limit')).toBe('2.5');
+    expect(destino.searchParams.get('expiration')).toBe('never');
+    expect(destino.searchParams.get('state')).toBe(lerPkce()?.state);
+
+    fireEvent.change(teto, { target: { value: '' } });
+    fireEvent.click(botao);
+    await waitFor(() => expect(irPara).toHaveBeenCalledTimes(2));
+    expect(new URL(irPara.mock.calls[1][0] as string).searchParams.has('limit')).toBe(false);
+  });
+
+  it('servidor hospedado sem https esconde a aba OpenRouter e explica X-Forwarded-Proto e CONFIAR_PROXY', async () => {
+    sessionStorage.setItem('xadrez-admin-sessao', '1');
+    sessionStorage.setItem('xadrez-admin-token', 'token-do-dono');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ provedores: [] })));
+    vi.mocked(obterEstadoConfiguracao).mockResolvedValue({ ...ESTADO_LOCAL, servidorLocal: false, tokenAdministrativoDefinido: true, https: false });
+    render(<Conectar aoVoltar={vi.fn()} />);
+    expect(await screen.findByLabelText('Chave de API')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'OpenRouter' })).toBeNull();
+    expect(screen.getByText(/X-Forwarded-Proto/)).toBeInTheDocument();
+    expect(screen.getByText(/CONFIAR_PROXY=true/)).toBeInTheDocument();
+  });
+
+  it('lista de conectados mostra modelos liberados, chave mascarada e desconecta; na OpenRouter avisa onde revogar', async () => {
+    const openrouter = provedorConectado({
+      id: 'or',
+      tipo: 'openrouter',
+      nome: 'OpenRouter',
+      chaveMascarada: '••••abcd',
+      modelos: [
+        { id: 'a', nome: 'A', protocolo: 'openai-chat', liberado: true, disponivel: true, manual: false, padrao: true },
+        { id: 'b', nome: 'B', protocolo: 'openai-chat', liberado: true, disponivel: true, manual: false, padrao: false },
+        { id: 'c', nome: 'C', protocolo: 'openai-chat', liberado: false, disponivel: true, manual: false, padrao: false }
+      ]
+    });
+    vi.mocked(listarProvedores).mockResolvedValue([openrouter]);
+    vi.mocked(desconectarChave).mockResolvedValue({ ...openrouter, ativo: false, chaveConfigurada: false, chaveMascarada: undefined });
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    render(<Conectar aoVoltar={vi.fn()} />);
+    expect(await screen.findByText('2 modelos liberados')).toBeInTheDocument();
+    expect(screen.getByText('••••abcd')).toBeInTheDocument();
+    const revogar = screen.getAllByRole('link', { name: /openrouter\.ai\/settings\/keys/ });
+    expect(revogar[0]).toHaveAttribute('href', 'https://openrouter.ai/settings/keys');
+    vi.mocked(listarProvedores).mockResolvedValue([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Desconectar OpenRouter' }));
+    await waitFor(() => expect(desconectarChave).toHaveBeenCalledWith('or'));
+  });
+});
+
+describe('validarTokenAdmin', () => {
+  it('validarTokenAdmin com 403 não grava sessão', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ mensagem: 'Senha de administração inválida ou ausente.' }, { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await validarTokenAdmin('token-errado')).toBe(false);
+    expect(adminAutenticado()).toBe(false);
+    expect(tokenAdmin()).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/administracao/provedores');
+    expect((init.headers as Record<string, string>)['x-token-administrativo']).toBe('token-errado');
+  });
+
+  it('validarTokenAdmin com 200 grava a sessão e o token', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ provedores: [] })));
+    expect(await validarTokenAdmin('  token-certo  ')).toBe(true);
+    expect(adminAutenticado()).toBe(true);
+    expect(tokenAdmin()).toBe('token-certo');
+  });
+});

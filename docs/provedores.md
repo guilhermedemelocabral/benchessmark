@@ -1,5 +1,24 @@
 # Provedores
 
+## Três caminhos de configuração
+
+1. **Assistente `/conectar`**: OpenRouter por OAuth (PKCE) ou chave colada, a partir da lista fechada abaixo. O servidor confere a chave antes de gravar e, na primeira conexão de um provedor, libera os modelos sugeridos (`server/conectar.ts`). O mesmo catálogo serve o servidor e a tela (`src/lib/provedoresConectaveis.ts`).
+2. **Administração `/administracao`**: qualquer preset ou provedor personalizado, com endereço, autenticação e protocolo por modelo.
+3. **`.env`**: `*_API_KEY` e `*_BASE_URL` de MiniMax, StepFun, OpenCode e llama.cpp. Só valem na primeira execução, antes de existir `.dados-locais/configuracao.enc`.
+
+## Lista do assistente
+
+| Provedor | Endereço-base | Autenticação |
+|---|---|---|
+| OpenRouter | `https://openrouter.ai/api/v1` | bearer |
+| OpenAI | `https://api.openai.com/v1` | bearer |
+| Anthropic | `https://api.anthropic.com` | `x-api-key` |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | bearer |
+| MiniMax (OpenAI e Anthropic), StepFun, OpenCode Zen e Go | como nos presets abaixo | como nos presets |
+| llama.cpp local | `http://127.0.0.1:8085/v1`, editável só para loopback | nenhuma ou bearer |
+
+Chave colada não tem teto de gasto no Xeque Régio: crie no provedor uma chave com limite. Na OpenRouter pelo assistente, o teto (padrão US$ 5) e a validade (padrão sem validade) vão no pedido de autorização.
+
 ## Descoberta
 
 A administração salva a conexão e consulta o caminho configurado. Respostas nos formatos abaixo são normalizadas:

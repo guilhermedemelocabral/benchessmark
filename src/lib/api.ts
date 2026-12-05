@@ -1,6 +1,7 @@
 import type {
   CasoBenchessmark,
   DesafioSala,
+  EstadoConfiguracao,
   EstadoMotorPublico,
   LinhaAnalisePublica,
   ModeloPublico,
@@ -12,7 +13,9 @@ import type {
   PresencaSala,
   ProvedorAdministrativo,
   ProvedorEditavel,
-  ResultadoItemBenchessmark
+  ResultadoConexao,
+  ResultadoItemBenchessmark,
+  TipoProvedor
 } from '../types';
 import { tokenAdmin } from './adminAuth';
 
@@ -330,4 +333,42 @@ export async function removerProvedor(id: string): Promise<void> {
     headers: cabecalhosAdmin()
   });
   await interpretar<{ removido: boolean }>(resposta);
+}
+
+/** ——— Assistente /conectar ——— */
+
+/** Pública: o que a interface precisa para decidir o cartão do Início e o portão de /conectar. */
+export async function obterEstadoConfiguracao(): Promise<EstadoConfiguracao> {
+  const resposta = await fetch('/api/configuracao/estado');
+  return interpretar<EstadoConfiguracao>(resposta);
+}
+
+/** Conecta colando a chave. A chave vai só no corpo deste POST; a resposta traz o provedor mascarado. */
+export async function conectarChave(tipo: TipoProvedor, chave: string, baseUrl?: string): Promise<ResultadoConexao> {
+  const resposta = await fetch('/api/administracao/conectar', {
+    method: 'POST',
+    headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(baseUrl ? { tipo, chave, baseUrl } : { tipo, chave })
+  });
+  return interpretar<ResultadoConexao>(resposta);
+}
+
+/** Volta da OpenRouter: o servidor troca o código pela chave e a grava; o navegador nunca vê a chave. */
+export async function trocarCodigoOpenRouter(code: string, codeVerifier: string): Promise<ResultadoConexao> {
+  const resposta = await fetch('/api/administracao/openrouter/trocar', {
+    method: 'POST',
+    headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ code, codeVerifier })
+  });
+  return interpretar<ResultadoConexao>(resposta);
+}
+
+/** Apaga a chave e desativa o provedor; a lista de modelos fica para uma reconexão. */
+export async function desconectarChave(idProvedor: string): Promise<ProvedorAdministrativo> {
+  const resposta = await fetch(`/api/administracao/provedores/${encodeURIComponent(idProvedor)}/chave`, {
+    method: 'DELETE',
+    headers: cabecalhosAdmin()
+  });
+  const dados = await interpretar<{ provedor: ProvedorAdministrativo }>(resposta);
+  return dados.provedor;
 }

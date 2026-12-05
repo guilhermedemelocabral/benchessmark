@@ -13,6 +13,14 @@
 
 A administração aceita só pedidos feitos neste computador: socket loopback, sem cabeçalho de proxy (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`) e com `Host` local, o que barra DNS rebinding. Com `TOKEN_ADMINISTRATIVO` definido, o token é exigido sempre, inclusive no próprio computador, e a comparação é em tempo constante. Acesso remoto sem token é recusado mesmo com `ADMINISTRACAO_REMOTA=true`. Atrás de nginx, defina o token. `/api/benchmark/rodar` remoto exige `BENCHMARK_REMOTO=true` e o mesmo token.
 
+## Assistente `/conectar` e visitantes
+
+- O portão segue `protegerAdministracao`: no próprio computador e sem `TOKEN_ADMINISTRATIVO`, entra direto; com token definido, a tela pede o token e o confere com `GET /api/administracao/provedores` antes de guardá-lo na `sessionStorage` da aba; de outro computador e sem token, mostra só o passo a passo do `.env`, sem campo de chave.
+- A chave colada vai só no corpo do `POST /api/administracao/conectar`, num campo de senha que a tela esvazia ao enviar. Nunca entra em URL, `localStorage` nem HTML.
+- OpenRouter (OAuth PKCE): o `code_verifier` fica só na `sessionStorage` da aba; a URL leva só o desafio. Na volta, a tela confere o `state`, apaga `code` e `state` da barra e o verifier da aba, e só então pede a troca ao servidor. A chave nasce no servidor e não passa pelo navegador.
+- **Visitantes usam a IA do dono, com limite.** Num servidor hospedado, quem abre o site joga contra os modelos liberados usando a chave do dono, até `LIMITE_JOGADAS_MODELO_MINUTO` jogadas por minuto por endereço (padrão 30). A tela avisa isso ao dono. O Benchessmark e as séries continuam só para o dono. Na OpenRouter, o teto em dólar da chave é a proteção principal; chave colada não tem teto aqui, então crie no provedor uma chave com limite.
+- **https atrás de nginx.** A conexão pela OpenRouter só aparece num servidor hospedado quando o acesso é https. Atrás de um proxy reverso, o servidor só enxerga https quando o proxy envia `X-Forwarded-Proto` (no nginx: `proxy_set_header X-Forwarded-Proto $scheme;`) e o `.env` tem `CONFIAR_PROXY=true`. O servidor só confia em proxy no mesmo computador (`trust proxy` em `loopback`). Sem os dois, a tela esconde a OpenRouter e oferece só "Colar chave".
+
 ## Endpoints personalizados
 
 - HTTPS obrigatório para destinos remotos.

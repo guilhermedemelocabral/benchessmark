@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import type { ModoJogo, PartidaArquivada, Preferencias } from '../types';
-import { autenticarAdmin } from '../lib/adminAuth';
+import type { EstadoConfiguracao, ModoJogo, PartidaArquivada, Preferencias } from '../types';
+import { adminAutenticado, autenticarAdmin } from '../lib/adminAuth';
 import { Icone } from './Icone';
 import { Peca } from './Peca';
 
@@ -18,6 +18,9 @@ interface InicioProps {
   aoTrocarNome?: () => void;
   aoEscolherNome?: (nome: string) => void;
   aoRemoverNome?: (nome: string) => void;
+  /** `GET /api/configuracao/estado`; `null` enquanto carrega ou se falhou (aí o cartão não aparece). */
+  estadoConfiguracao?: EstadoConfiguracao | null;
+  aoAbrirConectar?: () => void;
 }
 
 const modos: Array<{
@@ -75,13 +78,18 @@ export function Inicio({
   aoAbrirSala,
   aoTrocarNome,
   aoEscolherNome,
-  aoRemoverNome
+  aoRemoverNome,
+  estadoConfiguracao = null,
+  aoAbrirConectar
 }: InicioProps) {
   const nome = preferencias.nomeJogador?.trim() || '';
   const salvos = preferencias.nomesSalvos ?? [];
   const [pedirSenha, setPedirSenha] = useState(false);
   const [senha, setSenha] = useState('');
   const [erroSenha, setErroSenha] = useState('');
+  const semIa = estadoConfiguracao !== null && !estadoConfiguracao.temModeloUtilizavel;
+  // Pode configurar: pedido feito no próprio servidor ou dono que já entrou com o token nesta aba.
+  const podeConfigurar = Boolean(estadoConfiguracao?.servidorLocal || adminAutenticado());
 
   function confirmarAdmin(e?: FormEvent) {
     e?.preventDefault();
@@ -217,6 +225,33 @@ export function Inicio({
           <div className="linha-latao linha-latao-b" />
         </div>
       </section>
+
+      {semIa && (
+        <section className="cartao-ia" aria-labelledby="titulo-cartao-ia">
+          <span className="selo-cartao-ia" aria-hidden="true">
+            <Icone nome="modelo" tamanho={24} />
+          </span>
+          <div className="texto-cartao-ia">
+            <small>INTELIGÊNCIA ARTIFICIAL</small>
+            {podeConfigurar && aoAbrirConectar ? (
+              <>
+                <h2 id="titulo-cartao-ia">Conecte uma IA para jogar contra modelos e rodar o Benchessmark</h2>
+                <p>Leva um minuto, pela OpenRouter ou colando uma chave. Os modos abaixo já funcionam sem IA.</p>
+              </>
+            ) : (
+              <>
+                <h2 id="titulo-cartao-ia">O dono deste servidor ainda não conectou uma IA</h2>
+                <p>Os modos abaixo, contra o Stockfish ou entre pessoas, funcionam normalmente.</p>
+              </>
+            )}
+          </div>
+          {podeConfigurar && aoAbrirConectar && (
+            <button type="button" className="botao-principal" onClick={aoAbrirConectar}>
+              Conectar IA
+            </button>
+          )}
+        </section>
+      )}
 
       <section className="selecao-modos" aria-labelledby="titulo-modos">
         <div className="titulo-secao-modos">

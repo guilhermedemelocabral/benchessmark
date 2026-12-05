@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { AcompanharAgente } from './components/AcompanharAgente';
 import { Administracao } from './components/Administracao';
 import { Benchessmark } from './components/Benchessmark';
+import { Conectar } from './components/Conectar';
 import { EntradaNome } from './components/EntradaNome';
 import { Inicio } from './components/Inicio';
 import { Partida } from './components/Partida';
 import { PreferenciasPainel } from './components/PreferenciasPainel';
 import { PrepararPartida } from './components/PrepararPartida';
 import { Sala } from './components/Sala';
-import { listarModelosPublicos } from './lib/api';
+import { listarModelosPublicos, obterEstadoConfiguracao } from './lib/api';
 import { listarNicknames, preferenciasDaSessao, removerConta, salvarPreferenciasNaConta } from './lib/contas';
 import {
   apagarPartida,
@@ -30,6 +31,7 @@ import {
 } from './lib/storage';
 import type {
   ConfiguracaoJogo,
+  EstadoConfiguracao,
   ModeloPublico,
   ModoJogo,
   PartidaOnlineEstado,
@@ -41,7 +43,7 @@ import type {
 import { nomeDoVencedor } from './lib/participantes';
 import { CONTROLES_TEMPO } from './lib/controles';
 
-type Tela = 'inicio' | 'preparar' | 'partida' | 'administracao' | 'benchessmark' | 'sala' | 'acompanhar-agente';
+type Tela = 'inicio' | 'preparar' | 'partida' | 'administracao' | 'benchessmark' | 'sala' | 'acompanhar-agente' | 'conectar';
 
 function tokenAcompanharDaRota(path: string): string | null {
   const m = path.match(/^\/acompanhar\/([A-Za-z0-9_-]{32,})$/);
@@ -86,6 +88,10 @@ function estadoInicialApp(): {
   }
   if (path.startsWith('/administracao')) {
     return { tela: 'administracao', modo: 'local', configuracao: null, restaurada: null, partidaSalva: partidaDoJogador, precisaNome: !sessao, tokenAgente: null };
+  }
+  // /conectar e a volta da OpenRouter (/conectar/openrouter?code=…), que a própria tela trata e limpa.
+  if (path.startsWith('/conectar')) {
+    return { tela: 'conectar', modo: 'local', configuracao: null, restaurada: null, partidaSalva: partidaDoJogador, precisaNome: !sessao, tokenAgente: null };
   }
   if (path.startsWith('/benchessmark')) {
     return { tela: 'benchessmark', modo: 'local', configuracao: null, restaurada: null, partidaSalva: partidaDoJogador, precisaNome: !sessao, tokenAgente: null };
@@ -213,6 +219,7 @@ export function App() {
   const [precisaNome, setPrecisaNome] = useState(() => boot.precisaNome);
   const [nicknameLogin, setNicknameLogin] = useState('');
   const [tokenAgente, setTokenAgente] = useState<string | null>(() => boot.tokenAgente);
+  const [estadoConfiguracao, setEstadoConfiguracao] = useState<EstadoConfiguracao | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.tema = preferencias.tema;
@@ -228,6 +235,10 @@ export function App() {
     void listarModelosPublicos()
       .then(setModelos)
       .catch(() => setModelos([]));
+    // Sem resposta, o cartão de IA do Início simplesmente não aparece.
+    void obterEstadoConfiguracao()
+      .then(setEstadoConfiguracao)
+      .catch(() => setEstadoConfiguracao(null));
   }, [tela]);
   useEffect(() => {
     const aoVoltar = () => {
@@ -239,6 +250,7 @@ export function App() {
       }
       setTokenAgente(null);
       if (window.location.pathname.startsWith('/administracao')) setTela('administracao');
+      else if (window.location.pathname.startsWith('/conectar')) setTela('conectar');
       else if (window.location.pathname.startsWith('/benchessmark')) setTela('benchessmark');
       else if (window.location.pathname.startsWith('/sala')) setTela('sala');
       else setTela('inicio');
@@ -253,6 +265,7 @@ export function App() {
       nova === 'administracao' ? '/administracao'
       : nova === 'benchessmark' ? '/benchessmark'
       : nova === 'sala' ? '/sala'
+      : nova === 'conectar' ? '/conectar'
       : '/';
     if (window.location.pathname !== caminho) window.history.pushState({}, '', caminho);
   }
@@ -512,7 +525,12 @@ export function App() {
           aoTrocarNome={() => pedirLoginConta()}
           aoEscolherNome={(n) => pedirLoginConta(n)}
           aoRemoverNome={removerNomeDoAparelho}
+          estadoConfiguracao={estadoConfiguracao}
+          aoAbrirConectar={() => navegar('conectar')}
         />
+      )}
+      {tela === 'conectar' && (
+        <Conectar aoVoltar={() => navegar('inicio')} aoAbrirAdministracao={() => navegar('administracao')} />
       )}
       {tela === 'sala' && preferencias.nomeJogador && (
         <Sala
@@ -613,6 +631,7 @@ export function App() {
             setTela('preparar');
           }}
           aoAbrirBenchessmark={() => navegar('benchessmark')}
+          aoAbrirConectar={() => navegar('conectar')}
         />
       )}
       {preferenciasAbertas && (

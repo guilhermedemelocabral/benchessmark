@@ -40,3 +40,24 @@ export function tokenAdmin(): string | null {
     return null;
   }
 }
+
+/**
+ * Confere o token no servidor antes de guardá-lo: `GET /api/administracao/provedores` com o cabeçalho.
+ * Só grava a sessão com 200. Com 403 (token errado) apaga o que houver; outra falha não muda nada.
+ */
+export async function validarTokenAdmin(token: string): Promise<boolean> {
+  const valor = token.trim();
+  if (!valor) return false;
+  let resposta: Response;
+  try {
+    resposta = await fetch('/api/administracao/provedores', { headers: { 'x-token-administrativo': valor } });
+  } catch {
+    return false;
+  }
+  if (resposta.status === 403) {
+    sairAdmin();
+    return false;
+  }
+  if (resposta.status !== 200) return false;
+  return autenticarAdmin(valor);
+}

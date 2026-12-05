@@ -529,7 +529,9 @@ const conectarSchema=z.object({tipo:z.string().min(1).max(60),chave:z.string().m
 app.post('/api/administracao/conectar',async(req,res,next)=>{try{const dados=conectarSchema.parse(req.body);res.json(await conectarComChave({tipo:dados.tipo as TipoProvedor,chave:dados.chave,baseUrl:dados.baseUrl}));}catch(e){next(e);}});
 // Volta do OAuth da OpenRouter: o navegador entrega o código e o verifier; a chave nasce e fica no servidor e só o provedor mascarado sai.
 const trocarOpenRouterSchema=z.object({code:z.string().max(2000),codeVerifier:z.string().max(2000)});
-app.post('/api/administracao/openrouter/trocar',async(req,res,next)=>{try{const dados=trocarOpenRouterSchema.parse(req.body);const chave=await trocarCodigoOpenRouter(dados.code,dados.codeVerifier);res.json(await conectarComChave({tipo:'openrouter',chave}));}catch(e){next(e);}});
+// A chave acabou de nascer na troca: se a OpenRouter a recusa, "confira se copiou a chave" não faz sentido, e o código já foi gasto.
+const MENSAGEM_CHAVE_CRIADA_RECUSADA='A OpenRouter recusou a chave criada. Recomece a conexão.';
+app.post('/api/administracao/openrouter/trocar',async(req,res,next)=>{try{const dados=trocarOpenRouterSchema.parse(req.body);const chave=await trocarCodigoOpenRouter(dados.code,dados.codeVerifier);try{res.json(await conectarComChave({tipo:'openrouter',chave}));}catch(erro){if(erro instanceof ErroHttp&&erro.status===401)throw new ErroHttp(401,MENSAGEM_CHAVE_CRIADA_RECUSADA);throw erro;}}catch(e){next(e);}});
 app.delete('/api/administracao/provedores/:id/chave',(req,res,next)=>{try{res.json({provedor:desconectarProvedor(req.params.id)});}catch(e){next(e);}});
 
 const dist=resolve(process.cwd(),'dist');if(existsSync(dist)){app.use(express.static(dist,{index:false,maxAge:'1h'}));app.use((req,res,next)=>{if(req.method==='GET'&&!req.path.startsWith('/api/')&&!req.path.startsWith('/agent'))return res.sendFile(resolve(dist,'index.html'));next();});}

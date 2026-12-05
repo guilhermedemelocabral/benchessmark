@@ -23,6 +23,7 @@ npm run benchmark -- --a lc0 --b aleatorio --partidas 2 --nivel 1600
 - Histórico visível com letras das peças em português; PGN exportado no padrão internacional.
 - Temas Salão Régio, Ébano Noturno e Galeria Clara.
 - Sons sintetizados localmente com Web Audio API.
+- Assistente `/conectar` para o dono ligar uma IA: OpenRouter (OAuth com teto de gasto) ou chave colada.
 - Administração local separada em `/administracao`.
 - Chaves criptografadas com AES-256-GCM no servidor local.
 - Descoberta de modelos e escopo “Mostrar nas partidas”.
@@ -116,6 +117,19 @@ Hoje o típico é:
 - mesmo com **precisão régia** (lista do SF + modelo escolhe), o nível fica longe de um motor.
 
 Use modelo para testar provedor, prompt e Benchessmark. **Não use como adversário.** Força de verdade: Stockfish (níveis 400–máximo) ou Leela na GPU.
+
+## Conectar uma IA
+
+Os modos clássicos (Stockfish, Leela, duas pessoas) funcionam sem IA. Para jogar contra modelos de linguagem e rodar o Benchessmark, o dono do servidor conecta a própria chave. São três caminhos:
+
+1. **Assistente `/conectar`** (o mais curto). Sem IA conectada, o Início mostra o cartão **Conectar IA**; a administração tem o botão **Conectar IA (assistente)**. Ali:
+   - **OpenRouter**: você entra na OpenRouter, aprova e volta. A chave nasce com teto de gasto (padrão US$ 5) e validade (padrão sem validade), escolhidos antes do clique. O teto aceita um valor maior que zero e menor que 1.000.000, com até 2 casas; vazio = sem teto.
+   - **Colar chave**: escolha o provedor da lista (OpenRouter, OpenAI, Anthropic, Google Gemini, MiniMax, StepFun, OpenCode Zen/Go ou llama.cpp local), siga o link "Onde pegar a chave" e cole. O servidor confere a chave antes de guardar. Chave colada não tem teto aqui: crie no provedor uma chave com limite.
+   - **Conectados**: cada provedor mostra quantos modelos estão liberados, a chave mascarada e o botão **Desconectar**. Desconectar a OpenRouter apaga a chave deste servidor; ela continua válida lá até ser revogada em [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
+2. **Administração `/administracao`**: controle completo (endereço, autenticação, protocolo por modelo, quais modelos aparecem nas partidas). Passo a passo abaixo.
+3. **`.env`**: as variáveis `*_API_KEY` e `*_BASE_URL` de MiniMax, StepFun, OpenCode e llama.cpp (ver `.env.example`) só preenchem os provedores na **primeira execução**, quando `.dados-locais/configuracao.enc` ainda não existe. Depois disso, valem o assistente e a administração.
+
+Num servidor acessado de outro computador, o assistente só abre os campos de chave com `TOKEN_ADMINISTRATIVO` definido no `.env`; sem ele, a tela mostra o passo a passo. A conexão pela OpenRouter precisa de https nesse caso (atrás de nginx: ver `docs/seguranca.md`). Visitantes do servidor jogam contra os modelos liberados usando a chave do dono, até `LIMITE_JOGADAS_MODELO_MINUTO` jogadas por minuto por endereço (padrão 30).
 
 ## Administração dos modelos
 
