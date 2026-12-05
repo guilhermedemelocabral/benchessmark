@@ -154,6 +154,18 @@ describe('MODELOS_SUGERIDOS', () => {
       for (const id of ids) expect(id, `${tipo}: ${id}`).toMatch(/^[\w][\w.:/-]*$/);
     }
   });
+
+  it('OpenRouter: o padrão (primeiro sugerido) é o DeepSeek V4.1 Flash, e a lista mantém os demais (Ruling R15)', () => {
+    // Na OpenRouter o Haiku ainda leva temperature e o teto de 1024 tokens; o padrão passa a ser o DeepSeek, conferido no catálogo em 2026-12-05.
+    expect(MODELOS_SUGERIDOS.openrouter).toEqual([
+      'deepseek/deepseek-v4.1-flash',
+      'anthropic/claude-haiku-5.5',
+      'google/gemini-3.8-flash',
+      'minimax/minimax-m4',
+      'anthropic/claude-sonnet-5.5',
+      'openai/gpt-6.2-sol'
+    ]);
+  });
 });
 
 describe('modelos sugeridos na conexão', () => {

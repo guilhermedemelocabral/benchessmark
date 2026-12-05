@@ -505,9 +505,11 @@ const ANTHROPIC_SEM_TEMPERATURA = /^claude-(?:fable-|mythos-|opus-5(?:-|$)|opus-
  * - Opus 4.8 e 4.7 (e os 4.6) já vêm com o raciocínio desligado quando o campo falta: nada a mandar.
  */
 function raciocinioAnthropic(id: string): Record<string, unknown> {
-  if (/^claude-(?:opus-5|sonnet-5|haiku-5-5)$/i.test(id)) return { thinking: { type: 'disabled' } };
-  if (/^claude-sonnet-5-5$/i.test(id)) return { thinking: { type: 'between_tools' } };
-  if (/^claude-(?:opus-5-5$|fable-|mythos-)/i.test(id)) return { output_config: { effort: 'low' } };
+  // Mesma ancoragem `(?:-|$)` de ANTHROPIC_SEM_TEMPERATURA, para um id com data (snapshot) cair na mesma regra do id sem data.
+  // A ordem importa: com `(?:-|$)`, `opus-5`/`sonnet-5` também casariam `opus-5-5`/`sonnet-5-5`, então os 5.5 vêm antes.
+  if (/^claude-sonnet-5-5(?:-|$)/i.test(id)) return { thinking: { type: 'between_tools' } };
+  if (/^claude-(?:opus-5-5(?:-|$)|fable-|mythos-)/i.test(id)) return { output_config: { effort: 'low' } };
+  if (/^claude-(?:opus-5|sonnet-5|haiku-5-5)(?:-|$)/i.test(id)) return { thinking: { type: 'disabled' } };
   return {};
 }
 

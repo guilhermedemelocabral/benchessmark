@@ -210,6 +210,28 @@ describe('conectar e desconectar provedor', () => {
     expect(JSON.stringify(resposta)).not.toContain('sk-abc');
   });
 
+  it('erro de rede na primeira conexão (0 modelos): o aviso manda buscar os modelos na Administração ou conectar de novo', async () => {
+    const resposta = await conectarComChave(
+      { tipo: 'openrouter', chave: 'sk-abc' },
+      { buscar: buscaQueFalha('Não foi possível acessar o provedor.') }
+    );
+    expect(resposta.provedor.modelos).toHaveLength(0);
+    expect(resposta.aviso).toBe(
+      'Não deu para conferir a chave agora, e a lista de modelos não veio. Abra a Administração e clique em "Buscar modelos", ou tente conectar de novo.'
+    );
+    expect(resposta.aviso).not.toMatch(/primeira jogada/);
+  });
+
+  it('erro de rede ao reconectar, com modelos já guardados: o aviso diz que a chave será testada na primeira jogada', async () => {
+    await conectarComChave({ tipo: 'openrouter', chave: 'sk-antiga' }, { buscar: buscaComModelos('m1', 'm2') });
+    const resposta = await conectarComChave(
+      { tipo: 'openrouter', chave: 'sk-nova' },
+      { buscar: buscaQueFalha('Não foi possível acessar o provedor.') }
+    );
+    expect(resposta.provedor.modelos.length).toBeGreaterThan(0);
+    expect(resposta.aviso).toBe('Não deu para conferir a chave agora; ela será testada na primeira jogada.');
+  });
+
   it('sucesso → provedor ativo, chave gravada, modelos descobertos, resposta sem o campo chave', async () => {
     const resposta = await conectarComChave({ tipo: 'openrouter', chave: 'sk-abc' }, { buscar: buscaComModelos('m1', 'm2') });
     expect(resposta.aviso).toBeUndefined();

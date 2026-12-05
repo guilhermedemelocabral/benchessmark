@@ -14,7 +14,7 @@ Como usar: siga na ordem, escreva o que viu no espaço **Resultado** de cada ite
 
    Resultado:
 
-3. Jogar 3 lances contra um modelo sugerido.
+3. Jogar 3 lances contra um modelo sugerido e confirmar que o lance veio do modelo, não do Stockfish (sem aviso de alternativa).
 
    Resultado:
 
@@ -79,3 +79,18 @@ Só faça se o passo 6 falhar:
 - Anote o erro no PR.
 
 Resultado (feito ou não, e o erro visto):
+
+### 13. Lances vindos do modelo, por família
+
+Jogue 3 lances com cada modelo abaixo. Em cada um, confirme que o lance veio do modelo, não do Stockfish (sem aviso de alternativa). Se aparecer o aviso, anote o erro.
+
+Pela OpenRouter (nesta rota os modelos da Anthropic ainda recebem `temperature` e o teto de 1024 tokens):
+
+- `anthropic/claude-haiku-5.5`. O lance veio do modelo, não do Stockfish (sem aviso de alternativa)? Resultado:
+- `anthropic/claude-sonnet-5.5`. O lance veio do modelo, não do Stockfish (sem aviso de alternativa)? Resultado:
+- `openai/gpt-6.2-sol`. O lance veio do modelo, não do Stockfish (sem aviso de alternativa)? Resultado:
+
+Direto na Anthropic, com chave colada (testa `thinking` em `disabled` no Haiku e em `between_tools` no Sonnet, com `anthropic-version: 2023-06-01`):
+
+- `claude-haiku-5-5`. O lance veio do modelo, não do Stockfish (sem aviso de alternativa)? Resultado:
+- `claude-sonnet-5-5`. O lance veio do modelo, não do Stockfish (sem aviso de alternativa)? Resultado:

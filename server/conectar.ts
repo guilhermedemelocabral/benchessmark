@@ -49,8 +49,9 @@ const LIBERADOS_SEM_SUGERIDOS = 3;
  */
 export const MODELOS_SUGERIDOS: Partial<Record<TipoProvedor, readonly string[]>> = {
   openrouter: [
+    // O primeiro vira o padrão. DeepSeek na frente (Ruling R15): nesta rota o Haiku ainda leva temperature e o teto de 1024 tokens.
+    'deepseek/deepseek-v4.1-flash', // barato; conferido no catálogo da OpenRouter em 2026-12-05
     'anthropic/claude-haiku-5.5', // barato
-    'deepseek/deepseek-v4.1-flash', // barato
     'google/gemini-3.8-flash',
     'minimax/minimax-m4',
     'anthropic/claude-sonnet-5.5', // forte
@@ -212,7 +213,11 @@ export async function conectarComChave(
     if (erro instanceof Error && erro.message === MENSAGEM_CHAVE_RECUSADA) {
       throw new ErroHttp(401, `Chave recusada por ${catalogo.nome}. Confira se copiou a chave inteira e tente de novo.`);
     }
-    aviso = `Não deu para conferir ${chave ? 'a chave' : 'a conexão'} agora; ela será testada na primeira jogada.`;
+    const oQue = chave ? 'a chave' : 'a conexão';
+    // Sem lista guardada (primeira conexão), não há modelo para jogar: a "primeira jogada" nunca viria.
+    aviso = modelos.length
+      ? `Não deu para conferir ${oQue} agora; ela será testada na primeira jogada.`
+      : `Não deu para conferir ${oQue} agora, e a lista de modelos não veio. Abra a Administração e clique em "Buscar modelos", ou tente conectar de novo.`;
   }
 
   // O id foi decidido antes do await. Se outra chamada do mesmo tipo gravou nesse intervalo (duplo envio), reaproveita o registro dela.

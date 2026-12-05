@@ -66,6 +66,23 @@ describe('parâmetros por família de modelo', () => {
       expect(corpo.max_tokens).toBe(1024);
     });
 
+    // Id com data, no formato de `claude-haiku-4-5-20251001`. A data é só de teste: a mesma ancoragem `(?:-|$)` vale para
+    // temperature e raciocínio, então um snapshot datado não perde a temperature e fica com o raciocínio ligado sob o teto de 1024.
+    describe('id com data (snapshot) segue a mesma regra do id sem data', () => {
+      it.each([
+        ['claude-opus-5-20990101', { thinking: { type: 'disabled' } }],
+        ['claude-sonnet-5-20990101', { thinking: { type: 'disabled' } }],
+        ['claude-haiku-5-5-20990101', { thinking: { type: 'disabled' } }],
+        ['claude-sonnet-5-5-20990101', { thinking: { type: 'between_tools' } }],
+        ['claude-opus-5-5-20990101', { output_config: { effort: 'low' } }]
+      ])('%s', (id, esperado) => {
+        const corpo = corpoDe('anthropic', id, 'anthropic');
+        expect('temperature' in corpo).toBe(false);
+        expect({ thinking: corpo.thinking, output_config: corpo.output_config }).toEqual({ thinking: undefined, output_config: undefined, ...esperado });
+        expect(corpo.max_tokens).toBe(1024);
+      });
+    });
+
     it.each(['claude-opus-4-8', 'claude-opus-4-7', 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001'])('%s (raciocínio desligado sem o campo) não leva thinking nem esforço', id => {
       const corpo = corpoDe('anthropic', id, 'anthropic');
       expect('thinking' in corpo).toBe(false);
