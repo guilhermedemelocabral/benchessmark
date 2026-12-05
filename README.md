@@ -131,6 +131,8 @@ Os modos clássicos (Stockfish, Leela, duas pessoas) funcionam sem IA. Para joga
 
 Num servidor acessado de outro computador, o assistente só abre os campos de chave com `TOKEN_ADMINISTRATIVO` definido no `.env`; sem ele, a tela mostra o passo a passo. A conexão pela OpenRouter precisa de https nesse caso (atrás de nginx: ver `docs/seguranca.md`). Visitantes do servidor jogam contra os modelos liberados usando a chave do dono, até `LIMITE_JOGADAS_MODELO_MINUTO` jogadas por minuto por endereço (padrão 30).
 
+Antes de publicar, o dono confere a conexão com chaves reais pelo roteiro em [`docs/verificacao-manual-byok.md`](docs/verificacao-manual-byok.md).
+
 ## Administração dos modelos
 
 1. Entre em **Administração** pela tela inicial.

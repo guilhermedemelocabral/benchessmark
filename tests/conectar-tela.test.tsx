@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EstadoConfiguracao, ProvedorAdministrativo } from '../src/types';
+import type { CasoBenchessmark, EstadoConfiguracao, ModeloPublico, ProvedorAdministrativo } from '../src/types';
 
 // A tela fala com o servidor só por api.ts; aqui cada função vira um dublê.
 vi.mock('../src/lib/api', () => ({
@@ -8,15 +8,25 @@ vi.mock('../src/lib/api', () => ({
   conectarChave: vi.fn(),
   trocarCodigoOpenRouter: vi.fn(),
   desconectarChave: vi.fn(),
-  listarProvedores: vi.fn()
+  listarProvedores: vi.fn(),
+  listarMotores: vi.fn(),
+  listarModelosPublicos: vi.fn(),
+  listarCasosBenchessmark: vi.fn(),
+  consultarEstadoMotor: vi.fn(),
+  executarItemBenchessmark: vi.fn()
 }));
 
-import { conectarChave, desconectarChave, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter } from '../src/lib/api';
+import {
+  conectarChave, consultarEstadoMotor, desconectarChave, executarItemBenchessmark, listarCasosBenchessmark, listarModelosPublicos,
+  listarMotores, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter
+} from '../src/lib/api';
 import { adminAutenticado, tokenAdmin, validarTokenAdmin } from '../src/lib/adminAuth';
 import { guardarPkce, lerPkce } from '../src/lib/pkce';
 import { PREFERENCIAS_PADRAO } from '../src/lib/storage';
+import { Benchessmark } from '../src/components/Benchessmark';
 import { Conectar } from '../src/components/Conectar';
 import { Inicio } from '../src/components/Inicio';
+import { PrepararPartida } from '../src/components/PrepararPartida';
 
 const ESTADO_LOCAL: EstadoConfiguracao = {
   temModeloUtilizavel: false,
@@ -70,6 +80,11 @@ beforeEach(() => {
   vi.mocked(conectarChave).mockReset();
   vi.mocked(trocarCodigoOpenRouter).mockReset();
   vi.mocked(desconectarChave).mockReset();
+  vi.mocked(listarMotores).mockResolvedValue([]);
+  vi.mocked(listarModelosPublicos).mockReset();
+  vi.mocked(listarCasosBenchessmark).mockReset();
+  vi.mocked(executarItemBenchessmark).mockReset();
+  vi.mocked(consultarEstadoMotor).mockResolvedValue({ nome: 'Stockfish 18', origem: 'nativo', threads: 1, hashMb: 64, disponivel: true });
 });
 
 afterEach(() => {
@@ -259,5 +274,69 @@ describe('validarTokenAdmin', () => {
     expect(await validarTokenAdmin('  token-certo  ')).toBe(true);
     expect(adminAutenticado()).toBe(true);
     expect(tokenAdmin()).toBe('token-certo');
+  });
+});
+
+function modeloPublico(parcial: Partial<ModeloPublico> = {}): ModeloPublico {
+  return { idPublico: 'm1', provedor: 'OpenAI', nome: 'GPT Régio', disponivel: true, padrao: true, ...parcial };
+}
+
+function casosDeTeste(ids: string[]): CasoBenchessmark[] {
+  return ids.map(id => ({ id, titulo: id, tema: 'tema', dificuldade: 'essencial', fen: '8/8/8/8/8/8/8/8 w - - 0 1', descricao: id }));
+}
+
+const ESTIMATIVA = {
+  partida: { tipico: 0.12, pior: 0.8 },
+  casoBenchessmark: { tipico: 0.02, pior: 0.07 }
+};
+
+describe('custos na interface', () => {
+  it('PrepararPartida mostra a faixa de custo de um modelo com estimativa', async () => {
+    const modelos = [
+      modeloPublico({ preco: { entradaUsdPorMilhao: 2, saidaUsdPorMilhao: 8 }, estimativa: ESTIMATIVA }),
+      modeloPublico({ idPublico: 'm2', nome: 'Modelo Sem Preço', padrao: false }),
+      modeloPublico({
+        idPublico: 'm3',
+        nome: 'Modelo Barato',
+        padrao: false,
+        estimativa: { partida: { tipico: 0.004, pior: 0.009 }, casoBenchessmark: { tipico: 0, pior: 0 } }
+      })
+    ];
+    render(<PrepararPartida modo="modelo" modelos={modelos} aoVoltar={vi.fn()} aoIniciar={vi.fn()} aoAdministrar={vi.fn()} />);
+    expect(await screen.findByRole('option', { name: /GPT Régio.*~US\$ 0,12 a US\$ 0,80 por partida/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Modelo Sem Preço.*preço desconhecido/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Modelo Barato.*< US\$ 0,01 por partida/ })).toBeInTheDocument();
+  });
+
+  it('Benchessmark mostra o total estimado para N casos antes de rodar', async () => {
+    const rapidos = ['mate-escolar', 'ruy-lopez', 'gambito-dama', 'figado-frito', 'rei-e-peao', 'meio-jogo-complexo'];
+    vi.mocked(listarCasosBenchessmark).mockResolvedValue(casosDeTeste([...rapidos, 'final-torres', 'final-bispos']));
+    vi.mocked(listarModelosPublicos).mockResolvedValue([modeloPublico({ estimativa: ESTIMATIVA })]);
+    render(<Benchessmark aoVoltar={vi.fn()} aoAdministrar={vi.fn()} />);
+
+    // Suíte rápida: 6 casos × (US$ 0,02 típico, US$ 0,07 pior).
+    expect(await screen.findByText('Custo estimado: ~US$ 0,12 a US$ 0,42')).toBeInTheDocument();
+    // Suíte completa: 8 casos × (US$ 0,02 típico, US$ 0,07 pior).
+    fireEvent.click(screen.getByRole('button', { name: /Completa/ }));
+    expect(screen.getByText('Custo estimado: ~US$ 0,16 a US$ 0,56')).toBeInTheDocument();
+    // O custo aparece antes do botão e nada rodou.
+    expect(screen.getByRole('button', { name: /Executar Benchessmark/ })).toBeEnabled();
+    expect(executarItemBenchessmark).not.toHaveBeenCalled();
+  });
+
+  it('Benchessmark sem preço mostra "preço desconhecido" e, com vários modelos, soma só os que têm preço', async () => {
+    vi.mocked(listarCasosBenchessmark).mockResolvedValue(casosDeTeste(['mate-escolar', 'ruy-lopez']));
+    vi.mocked(listarModelosPublicos).mockResolvedValue([modeloPublico({ idPublico: 'sem', nome: 'Sem Preço' })]);
+    const primeira = render(<Benchessmark aoVoltar={vi.fn()} aoAdministrar={vi.fn()} />);
+    expect(await screen.findByText('Custo estimado: preço desconhecido')).toBeInTheDocument();
+    primeira.unmount();
+
+    vi.mocked(listarModelosPublicos).mockResolvedValue([
+      modeloPublico({ estimativa: ESTIMATIVA }),
+      modeloPublico({ idPublico: 'sem', nome: 'Sem Preço', padrao: false })
+    ]);
+    render(<Benchessmark aoVoltar={vi.fn()} aoAdministrar={vi.fn()} />);
+    // 2 casos × (US$ 0,02, US$ 0,07) só do modelo com preço.
+    expect(await screen.findByText('Custo estimado: ~US$ 0,04 a US$ 0,14 (sem preço: 1 modelo)')).toBeInTheDocument();
   });
 });

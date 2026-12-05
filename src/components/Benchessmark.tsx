@@ -5,6 +5,7 @@ import {
   listarCasosBenchessmark,
   listarModelosPublicos
 } from '../lib/api';
+import { rotuloCustoBenchessmark } from '../lib/custos';
 import type {
   CasoBenchessmark,
   EstadoMotorPublico,
@@ -294,7 +295,7 @@ export function Benchessmark({ aoVoltar, aoAdministrar }: Props) {
       </section>
 
       <section className="acao-bench">
-        <div><small>PROTOCOLO ESCOLHIDO</small><strong>{modos.find(item => item.id === modo)?.nome}</strong><span>{casosEscolhidos.length} posições × {modelosEscolhidos.length} modelo(s)</span></div>
+        <div><small>PROTOCOLO ESCOLHIDO</small><strong>{modos.find(item => item.id === modo)?.nome}</strong><span>{casosEscolhidos.length} posições × {modelosEscolhidos.length} modelo(s)</span>{totalPrevisto > 0 && <span className="custo-bench">Custo estimado: {rotuloCustoBenchessmark(casosEscolhidos.length, modelosEscolhidos)}</span>}</div>
         {executando ? <button type="button" className="botao-parar-bench" onClick={cancelar}><Icone nome="fechar"/> Interromper medição</button> : <button type="button" className="botao-iniciar botao-executar-bench" disabled={!totalPrevisto} onClick={() => void executar()}><Icone nome="teste"/><span>Executar Benchessmark</span></button>}
       </section>
 

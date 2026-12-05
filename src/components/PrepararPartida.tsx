@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { listarMotores } from '../lib/api';
 import { CONTROLES_TEMPO } from '../lib/controles';
+import { rotuloCustoPartida } from '../lib/custos';
 import { CATALOGO_NIVEIS } from '../lib/niveis';
 import type {
   ConfiguracaoJogo, Cor, EstiloModelo, LadoAutomatico, ModeloPublico, ModoJogo, MotorLocal, MotorPublico, NivelClassico, Preferencias, TipoLado
@@ -51,6 +52,11 @@ function nomeMotor(tipo: TipoLado, nivel: NivelClassico, modeloNome?: string, pa
   if (tipo === 'modelo') return `${prefixo}${modeloNome || 'Modelo'}`;
   if (tipo === 'lc0') return `${prefixo}Leela · ${nivel}`;
   return `${prefixo}Stockfish · ${nivel}`;
+}
+
+/** Texto do modelo nas listas, com o custo estimado de uma partida ao lado. */
+function rotuloModelo(modelo: ModeloPublico): string {
+  return `${modelo.provedor} · ${modelo.nome} — ${rotuloCustoPartida(modelo)}`;
 }
 
 export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoIniciar, aoAdministrar, nomeJogador }: Props) {
@@ -289,7 +295,7 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
               <select value={modelo} onChange={(e) => setModelo(e.target.value)}>
                 {disponiveis.map((m) => (
                   <option key={m.idPublico} value={m.idPublico}>
-                    {m.provedor} · {m.nome}
+                    {rotuloModelo(m)}
                   </option>
                 ))}
               </select>
@@ -473,7 +479,7 @@ export function PrepararPartida({ modo, modelos, preferencias, aoVoltar, aoInici
                     <select value={modeloId} onChange={(e) => setModeloId(e.target.value)}>
                       {disponiveis.map((m) => (
                         <option key={m.idPublico} value={m.idPublico}>
-                          {m.provedor} · {m.nome}
+                          {rotuloModelo(m)}
                         </option>
                       ))}
                     </select>
