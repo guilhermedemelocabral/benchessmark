@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { tokenAdmin, validarTokenAdmin } from '../lib/adminAuth';
-import { MENSAGEM_SEM_SERVIDOR, conectarChave, desconectarChave, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter } from '../lib/api';
+import { MENSAGEM_SEM_SERVIDOR, conectarChave, conectarEndpoint, desconectarChave, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter } from '../lib/api';
 import { modelosLiberados } from '../lib/conectar';
 import { lerPkce, limparPkce } from '../lib/pkce';
 import type { EstadoConfiguracao, ProvedorAdministrativo, ResultadoConexao, TipoProvedor } from '../types';
 import { AbaColarChave } from './conectar/AbaColarChave';
+import { AbaEndpointProprio } from './conectar/AbaEndpointProprio';
 import { AbaOpenRouter } from './conectar/AbaOpenRouter';
 import { AvisoRevogarOpenRouter, ListaConectados } from './conectar/ListaConectados';
 import { InstrucoesToken, PedirToken } from './conectar/PortaoConectar';
@@ -20,7 +21,7 @@ interface Props {
 }
 
 type Acesso = 'carregando' | 'instrucoes' | 'token' | 'liberado';
-type Aba = 'openrouter' | 'colar';
+type Aba = 'openrouter' | 'colar' | 'endpoint';
 interface Mensagem {
   tipo: 'sucesso' | 'erro';
   texto: string;
@@ -147,6 +148,22 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, aoJogarContraIa, irPa
     }
   }
 
+  async function aoConectarEndpoint(dados: { nome?: string; baseUrl: string; chave: string; liberados: string[] }): Promise<boolean> {
+    setOcupado(true);
+    setMensagem(null);
+    try {
+      const resultado = await conectarEndpoint(dados);
+      setMensagem(mensagemDeSucesso(resultado.provedor.nome, resultado));
+      await recarregarProvedores();
+      return true;
+    } catch (erro) {
+      setMensagem({ tipo: 'erro', texto: textoDoErro(erro, 'Não foi possível conectar esse endpoint.') });
+      return false;
+    } finally {
+      setOcupado(false);
+    }
+  }
+
   async function aoDesconectar(provedor: ProvedorAdministrativo) {
     if (!window.confirm(`Desconectar ${provedor.nome}? A chave é apagada deste servidor e os modelos dele saem das partidas.`)) return;
     setOcupado(true);
@@ -167,7 +184,7 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, aoJogarContraIa, irPa
   }
 
   const openRouterDisponivel = Boolean(estado && (estado.servidorLocal || estado.https));
-  const abaAtual: Aba = openRouterDisponivel ? aba : 'colar';
+  const abaAtual: Aba = openRouterDisponivel || aba !== 'openrouter' ? aba : 'colar';
 
   return (
     <main className="tela-administracao tela-conectar">
@@ -267,6 +284,17 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, aoJogarContraIa, irPa
                 >
                   Colar chave
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="aba-endpoint"
+                  aria-controls="painel-endpoint"
+                  aria-selected={abaAtual === 'endpoint'}
+                  className={abaAtual === 'endpoint' ? 'aba-conectar ativa' : 'aba-conectar'}
+                  onClick={() => setAba('endpoint')}
+                >
+                  Endpoint próprio
+                </button>
               </div>
               {!openRouterDisponivel && (
                 <p className="nota-conectar">
@@ -275,10 +303,16 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, aoJogarContraIa, irPa
                   <code>CONFIAR_PROXY=true</code>. Enquanto isso, cole uma chave.
                 </p>
               )}
-              {abaAtual === 'openrouter' ? (
+              {abaAtual === 'openrouter' && (
                 <AbaOpenRouter irPara={irPara} aoErro={(texto) => setMensagem({ tipo: 'erro', texto })} />
-              ) : (
-                <AbaColarChave ocupado={ocupado} aoConectar={aoColarChave} />
+              )}
+              {abaAtual === 'colar' && <AbaColarChave ocupado={ocupado} aoConectar={aoColarChave} />}
+              {abaAtual === 'endpoint' && (
+                <AbaEndpointProprio
+                  ocupado={ocupado}
+                  aoConectar={aoConectarEndpoint}
+                  aoErro={(texto) => setMensagem({ tipo: 'erro', texto })}
+                />
               )}
             </section>
             <ListaConectados provedores={provedores} ocupado={ocupado} aoDesconectar={(p) => void aoDesconectar(p)} />

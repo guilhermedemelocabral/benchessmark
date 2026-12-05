@@ -320,6 +320,15 @@ export interface EstadoConfiguracao {
 }
 
 /** Resposta de conectar por chave colada ou pela troca da OpenRouter: só o provedor mascarado e, às vezes, um aviso. */
+/** Resposta de `POST /api/administracao/endpoint-proprio/descobrir`: o que o GET no endereço informado achou. Sem chave. */
+export interface DescobertaEndpoint {
+  formato: 'openai' | 'anthropic';
+  autenticacao: TipoAutenticacao;
+  /** `http` fora deste computador: a chave vai sem criptografia até o endpoint. */
+  semCriptografia: boolean;
+  modelos: Array<{ id: string; nome: string }>;
+}
+
 export interface ResultadoConexao {
   provedor: ProvedorAdministrativo;
   aviso?: string;

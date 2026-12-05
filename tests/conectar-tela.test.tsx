@@ -7,6 +7,8 @@ vi.mock('../src/lib/api', () => ({
   MENSAGEM_SEM_SERVIDOR: 'Não foi possível falar com o servidor.',
   obterEstadoConfiguracao: vi.fn(),
   conectarChave: vi.fn(),
+  descobrirEndpoint: vi.fn(),
+  conectarEndpoint: vi.fn(),
   trocarCodigoOpenRouter: vi.fn(),
   desconectarChave: vi.fn(),
   listarProvedores: vi.fn(),
@@ -18,7 +20,7 @@ vi.mock('../src/lib/api', () => ({
 }));
 
 import {
-  conectarChave, consultarEstadoMotor, desconectarChave, executarItemBenchessmark, listarCasosBenchessmark, listarModelosPublicos,
+  conectarChave, conectarEndpoint, consultarEstadoMotor, descobrirEndpoint, desconectarChave, executarItemBenchessmark, listarCasosBenchessmark, listarModelosPublicos,
   listarMotores, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter
 } from '../src/lib/api';
 import { adminAutenticado, tokenAdmin, validarTokenAdmin } from '../src/lib/adminAuth';
@@ -80,6 +82,8 @@ beforeEach(() => {
   vi.mocked(obterEstadoConfiguracao).mockResolvedValue(ESTADO_LOCAL);
   vi.mocked(listarProvedores).mockResolvedValue([]);
   vi.mocked(conectarChave).mockReset();
+  vi.mocked(descobrirEndpoint).mockReset();
+  vi.mocked(conectarEndpoint).mockReset();
   vi.mocked(trocarCodigoOpenRouter).mockReset();
   vi.mocked(desconectarChave).mockReset();
   vi.mocked(listarMotores).mockResolvedValue([]);
@@ -591,5 +595,76 @@ describe('custos na interface', () => {
     render(<Benchessmark aoVoltar={vi.fn()} aoAdministrar={vi.fn()} />);
     // 2 casos × (US$ 0,02, US$ 0,07) só do modelo com preço.
     expect(await screen.findByText('Custo estimado: ~US$ 0,04 a US$ 0,14 (sem preço: 1 modelo)')).toBeInTheDocument();
+  });
+});
+
+describe('aba Endpoint próprio (BYOK custom)', () => {
+  const DESCOBERTA = {
+    formato: 'openai' as const,
+    autenticacao: 'bearer' as const,
+    semCriptografia: false,
+    modelos: [{ id: 'modelo-a', nome: 'modelo-a' }, { id: 'modelo-b', nome: 'Modelo B' }]
+  };
+
+  async function abrirAba() {
+    render(<Conectar aoVoltar={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Endpoint próprio' }));
+  }
+
+  it('buscar mostra o formato e os modelos, sem marcar nenhum quando há vários', async () => {
+    vi.mocked(descobrirEndpoint).mockResolvedValue(DESCOBERTA);
+    await abrirAba();
+    fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: ' https://gw.exemplo/v1 ' } });
+    fireEvent.change(screen.getByLabelText('Chave de API'), { target: { value: 'sk-teste' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
+    expect(await screen.findByText('OpenAI (chat/completions)')).toBeInTheDocument();
+    expect(descobrirEndpoint).toHaveBeenCalledWith('https://gw.exemplo/v1', 'sk-teste');
+    expect(screen.getByLabelText(/Modelo B/)).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Conectar endpoint' })).toBeDisabled();
+    expect(screen.queryByText(/sem criptografia/)).toBeNull();
+  });
+
+  it('http remoto mostra o aviso de chave sem criptografia', async () => {
+    vi.mocked(descobrirEndpoint).mockResolvedValue({ ...DESCOBERTA, semCriptografia: true });
+    await abrirAba();
+    fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: 'http://198.51.100.20:8080/v1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
+    expect(await screen.findByText(/a chave vai sem criptografia/)).toBeInTheDocument();
+  });
+
+  it('trocar o endereço descarta a lista encontrada', async () => {
+    vi.mocked(descobrirEndpoint).mockResolvedValue(DESCOBERTA);
+    await abrirAba();
+    fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: 'https://gw.exemplo/v1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
+    await screen.findByText('OpenAI (chat/completions)');
+    fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: 'https://outro.exemplo/v1' } });
+    expect(screen.queryByText('OpenAI (chat/completions)')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Buscar modelos' })).toBeEnabled();
+  });
+
+  it('conectar manda os marcados e limpa a chave', async () => {
+    vi.mocked(descobrirEndpoint).mockResolvedValue(DESCOBERTA);
+    vi.mocked(conectarEndpoint).mockResolvedValue({
+      provedor: provedorConectado({ tipo: 'personalizado', nome: 'Meu gateway', modelos: [] })
+    });
+    await abrirAba();
+    fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: 'https://gw.exemplo/v1' } });
+    fireEvent.change(screen.getByLabelText('Chave de API'), { target: { value: 'sk-teste' } });
+    fireEvent.change(screen.getByLabelText('Nome (opcional)'), { target: { value: 'Meu gateway' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
+    fireEvent.click(await screen.findByLabelText(/Modelo B/));
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar endpoint' }));
+    expect(await screen.findByText(/Conexão com Meu gateway pronta/)).toBeInTheDocument();
+    expect(conectarEndpoint).toHaveBeenCalledWith({ nome: 'Meu gateway', baseUrl: 'https://gw.exemplo/v1', chave: 'sk-teste', liberados: ['modelo-b'] });
+    expect(screen.getByLabelText('Chave de API')).toHaveValue('');
+  });
+
+  it('erro na busca aparece na tela', async () => {
+    vi.mocked(descobrirEndpoint).mockRejectedValue(new Error('O endpoint recusou a chave. Confira se copiou a chave inteira e tente de novo.'));
+    await abrirAba();
+    fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: 'https://gw.exemplo/v1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
+    expect(await screen.findByText(/O endpoint recusou a chave/)).toBeInTheDocument();
   });
 });

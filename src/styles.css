@@ -705,6 +705,12 @@ select option { color:#1b1713;background:#eee7da; }
 .dados-conectado span { color:var(--texto-suave);font-size:.8rem; }
 .dados-conectado code { color:var(--texto-fraco); }
 .vazio-conectados { margin:0;color:var(--texto-fraco);font-size:.84rem; }
+.descoberta-endpoint { display:flex;flex-direction:column;gap:14px; }
+.lista-modelos-endpoint { list-style:none;margin:0;padding:0;max-height:320px;overflow-y:auto;border-top:1px solid var(--linha); }
+.lista-modelos-endpoint li { border-bottom:1px solid var(--linha); }
+.lista-modelos-endpoint label { display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:10px 4px;cursor:pointer;font-size:.86rem; }
+.lista-modelos-endpoint input { accent-color:var(--latao);align-self:center; }
+.lista-modelos-endpoint code { color:var(--texto-fraco);font:.74rem ui-monospace,SFMono-Regular,Consolas,monospace; }
 @media (max-width:700px){
   .cartao-ia{margin:0 17px 28px;grid-template-columns:auto 1fr}.cartao-ia .botao-principal{grid-column:1/-1;width:100%}
   .grade-conectar{grid-template-columns:1fr}.campo-largo{grid-column:auto}.item-conectado{grid-template-columns:1fr}.item-conectado .botao-contorno{width:100%}

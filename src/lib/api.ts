@@ -1,5 +1,6 @@
 import type {
   CasoBenchessmark,
+  DescobertaEndpoint,
   DesafioSala,
   EstadoConfiguracao,
   EstadoMotorPublico,
@@ -362,6 +363,26 @@ export async function conectarChave(tipo: TipoProvedor, chave: string, baseUrl?:
     method: 'POST',
     headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(baseUrl ? { tipo, chave, baseUrl } : { tipo, chave })
+  });
+  return interpretar<ResultadoConexao>(resposta);
+}
+
+/** Endpoint próprio: o servidor faz GET em `/models` e `/v1/models` do endereço e devolve formato e modelos, sem gravar nada. */
+export async function descobrirEndpoint(baseUrl: string, chave: string): Promise<DescobertaEndpoint> {
+  const resposta = await buscar('/api/administracao/endpoint-proprio/descobrir', {
+    method: 'POST',
+    headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ baseUrl, chave })
+  });
+  return interpretar<DescobertaEndpoint>(resposta);
+}
+
+/** Endpoint próprio: refaz a descoberta no servidor e grava o provedor com os modelos marcados. */
+export async function conectarEndpoint(dados: { nome?: string; baseUrl: string; chave: string; liberados: string[] }): Promise<ResultadoConexao> {
+  const resposta = await buscar('/api/administracao/endpoint-proprio', {
+    method: 'POST',
+    headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(dados)
   });
   return interpretar<ResultadoConexao>(resposta);
 }
