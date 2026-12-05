@@ -212,9 +212,10 @@ export async function conectarComChave(
     aviso = `Não deu para conferir ${chave ? 'a chave' : 'a conexão'} agora; ela será testada na primeira jogada.`;
   }
 
-  const registro: ProvedorInterno = { ...candidato, modelos };
+  // O id foi decidido antes do await. Se outra chamada do mesmo tipo gravou nesse intervalo (duplo envio), reaproveita o registro dela.
   const banco = lerBanco();
-  const indice = banco.provedores.findIndex(p => p.id === registro.id);
+  const indice = banco.provedores.findIndex(p => p.tipo === candidato.tipo);
+  const registro: ProvedorInterno = { ...candidato, id: indice >= 0 ? banco.provedores[indice].id : candidato.id, modelos };
   if (indice >= 0) banco.provedores[indice] = registro;
   else banco.provedores.push(registro);
   salvarBanco(banco);

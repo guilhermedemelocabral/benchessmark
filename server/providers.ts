@@ -149,16 +149,28 @@ const MAXIMO_BYTES_LISTA_OPENROUTER = 4 * 1024 * 1024;
 const MODELOS_POR_PAGINA_ANTHROPIC = 1000;
 const MAXIMO_PAGINAS_ANTHROPIC = 5;
 
-async function lerListaDeModelos(provedor: ProvedorInterno, endereco: string): Promise<unknown> {
+async function lerDoProvedor(provedor: ProvedorInterno, endereco: string, maximoBytes?: number): Promise<unknown> {
   const resposta = await fetchProtegido(endereco, {
     headers: cabecalhos(provedor),
     timeoutMs: provedor.tempoLimiteMs,
     tipo: provedor.tipo,
-    maximoBytes: provedor.tipo === 'openrouter' ? MAXIMO_BYTES_LISTA_OPENROUTER : undefined
+    maximoBytes
   });
   if (resposta.status === 401 || resposta.status === 403) throw new Error(MENSAGEM_CHAVE_RECUSADA);
   if (resposta.status < 200 || resposta.status >= 300) throw new Error(`O provedor respondeu com o código ${resposta.status}.`);
   return resposta.dados;
+}
+
+function lerListaDeModelos(provedor: ProvedorInterno, endereco: string): Promise<unknown> {
+  return lerDoProvedor(provedor, endereco, provedor.tipo === 'openrouter' ? MAXIMO_BYTES_LISTA_OPENROUTER : undefined);
+}
+
+/**
+ * A OpenRouter lista /models sem autenticação (200 mesmo sem chave), então a lista não prova a chave.
+ * GET /key exige o bearer e devolve 401 sem chave válida. Doc: https://openrouter.ai/docs/api-reference/api-keys/get-current-key
+ */
+async function conferirChaveOpenRouter(provedor: ProvedorInterno): Promise<void> {
+  await lerDoProvedor(provedor, juntarUrl(provedor.baseUrl, '/key'));
 }
 
 /**
@@ -182,6 +194,7 @@ async function lerModelosAnthropic(provedor: ProvedorInterno, enderecoBase: stri
 export async function buscarModelos(provedor: ProvedorInterno, permitirFallback = true): Promise<{ modelos: ModeloAdministrativo[]; usouFallback: boolean }> {
   if (provedor.autenticacao !== 'nenhuma' && !provedor.chave) throw new Error('Informe a chave de acesso antes de buscar os modelos.');
   try {
+    if (provedor.tipo === 'openrouter') await conferirChaveOpenRouter(provedor);
     const endereco = juntarUrl(provedor.baseUrl, provedor.caminhoModelos);
     const dados = provedor.tipo === 'anthropic' ? await lerModelosAnthropic(provedor, endereco) : await lerListaDeModelos(provedor, endereco);
     const modelos = normalizarModelos(dados, provedor);

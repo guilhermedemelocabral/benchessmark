@@ -271,6 +271,46 @@ describe('conectar e desconectar provedor', () => {
     expect(lerBanco().provedores.filter(p => p.tipo === 'stepfun')).toHaveLength(1);
   });
 
+  it('duas chamadas concorrentes do mesmo tipo novo (duplo envio) gravam um único registro', async () => {
+    let liberar!: () => void;
+    const porta = new Promise<void>(resolver => { liberar = resolver; });
+    let iniciadas = 0;
+    const buscar: Buscar = async (provedor, permitirFallback) => {
+      iniciadas += 1;
+      await porta;
+      return buscaComModelos('m1')(provedor, permitirFallback);
+    };
+
+    const a = conectarComChave({ tipo: 'openrouter', chave: 'sk-abc' }, { buscar });
+    const b = conectarComChave({ tipo: 'openrouter', chave: 'sk-abc' }, { buscar });
+    // As duas já decidiram o id (nenhum registro do tipo existia) e esperam a validação.
+    expect(iniciadas).toBe(2);
+    liberar();
+    const [ra, rb] = await Promise.all([a, b]);
+
+    const registros = lerBanco().provedores.filter(p => p.tipo === 'openrouter');
+    expect(registros).toHaveLength(1);
+    expect(ra.provedor.id).toBe(registros[0].id);
+    expect(rb.provedor.id).toBe(registros[0].id);
+    expect(registros[0].chave).toBe('sk-abc');
+  });
+
+  it('duplo envio com chaves diferentes também termina com um registro só (vale a última gravada)', async () => {
+    let liberar!: () => void;
+    const porta = new Promise<void>(resolver => { liberar = resolver; });
+    const buscar: Buscar = async (provedor, permitirFallback) => {
+      await porta;
+      return buscaComModelos('m1')(provedor, permitirFallback);
+    };
+    const a = conectarComChave({ tipo: 'openai', chave: 'sk-primeira' }, { buscar });
+    const b = conectarComChave({ tipo: 'openai', chave: 'sk-segunda' }, { buscar });
+    liberar();
+    await Promise.all([a, b]);
+    const registros = lerBanco().provedores.filter(p => p.tipo === 'openai');
+    expect(registros).toHaveLength(1);
+    expect(['sk-primeira', 'sk-segunda']).toContain(registros[0].chave);
+  });
+
   it('reconectar com chave recusada mantém a chave e o estado antigos', async () => {
     await conectarComChave({ tipo: 'openrouter', chave: 'sk-antiga-1111' }, { buscar: buscaComModelos('m1') });
     const antes = JSON.stringify(lerBanco());
