@@ -275,6 +275,14 @@ export interface ModeloAdministrativo {
   padrao: boolean;
 }
 
+/** Preço de um modelo, em dólares por milhão de tokens, tirado dos catálogos públicos (models.dev e OpenRouter). */
+export interface PrecoModelo {
+  entradaUsdPorMilhao: number;
+  saidaUsdPorMilhao: number;
+  /** Janela de contexto em tokens, quando o catálogo informa. */
+  contexto?: number;
+}
+
 export interface ProvedorAdministrativo {
   id: string;
   nome: string;

@@ -243,12 +243,12 @@ describe('conectar e desconectar provedor', () => {
   it('reconectar troca a chave e preserva liberado/padrao que o dono mudou à mão', async () => {
     const primeira = await conectarComChave({ tipo: 'openrouter', chave: 'sk-antiga-1111' }, { buscar: buscaComModelos('m1', 'm2', 'm3') });
 
-    // O dono mexe à mão: liga m1 (padrão) e m2; m3 fica desligado.
+    // O dono mexe à mão: liga m1 (padrão) e m2; m3 fica desligado. (A primeira conexão já liberou os 3 primeiros, sem sugeridos nem preço.)
     const banco = lerBanco();
     const registro = banco.provedores.find(p => p.id === primeira.provedor.id);
     for (const m of registro?.modelos ?? []) {
-      if (m.id === 'm1') { m.liberado = true; m.padrao = true; }
-      if (m.id === 'm2') m.liberado = true;
+      m.liberado = m.id === 'm1' || m.id === 'm2';
+      m.padrao = m.id === 'm1';
     }
     salvarBanco(banco);
 
