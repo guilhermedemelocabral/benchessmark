@@ -193,9 +193,10 @@ function tokenAdministrativoValido(req:Request):boolean{
   const b=createHash('sha256').update(esperado).digest();
   return timingSafeEqual(a,b);
 }
+function tokenAdministrativoDefinido():boolean{return Boolean(process.env.TOKEN_ADMINISTRATIVO?.trim());}
 function protegerAdministracao(req:Request,res:Response,next:NextFunction){
   // Com token configurado, ele é exigido sempre (inclusive neste computador).
-  if(process.env.TOKEN_ADMINISTRATIVO?.trim()){
+  if(tokenAdministrativoDefinido()){
     if(tokenAdministrativoValido(req))return next();
     return res.status(403).json({mensagem:'Senha de administração inválida ou ausente.'});
   }
@@ -218,9 +219,11 @@ app.use('/api/benchessmark',protegerAdministracao);
 // Limites por IP nas rotas que gastam CPU ou créditos de modelo. Pedidos deste computador não contam.
 if(process.env.CONFIAR_PROXY==='true')app.set('trust proxy','loopback');
 const limitePorMinuto=(variavel:string,padrao:number)=>Math.max(1,Number(process.env[variavel])||padrao);
+// Lido uma vez: o limitador e /api/configuracao/estado precisam mostrar o mesmo número.
+const limiteJogadasModeloMinuto=limitePorMinuto('LIMITE_JOGADAS_MODELO_MINUTO',30);
 app.use(['/api/motor/jogada','/api/jogo/motor/jogada'],limitarPorIp({maximo:limitePorMinuto('LIMITE_JOGADAS_MOTOR_MINUTO',60),isentar:requisicaoLocal}));
 app.use('/api/motor/analisar',limitarPorIp({maximo:limitePorMinuto('LIMITE_ANALISES_MINUTO',20),isentar:requisicaoLocal}));
-app.use('/api/jogo/modelo/jogada',limitarPorIp({maximo:limitePorMinuto('LIMITE_JOGADAS_MODELO_MINUTO',30),isentar:requisicaoLocal}));
+app.use('/api/jogo/modelo/jogada',limitarPorIp({maximo:limiteJogadasModeloMinuto,isentar:requisicaoLocal}));
 
 const protocolo=z.enum(['openai-chat','openai-responses','anthropic','google']);
 const nivelEnum=z.enum(['400','800','1000','1200','1400','1600','1800','2000','2200','2500','maximo']);
@@ -249,6 +252,14 @@ function encontrarModeloPublico(modeloPublicoId:string):{provedor:ProvedorIntern
   }
   return null;
 }
+/** Modelos que uma partida pode usar agora: provedor ativo, com chave (ou sem autenticação) e modelo liberado. */
+function modelosUtilizaveis():{provedor:ProvedorInterno;modelo:ModeloAdministrativo}[]{
+  return lerBanco().provedores.flatMap(provedor=>{
+    const configurado=provedor.autenticacao==='nenhuma'||Boolean(provedor.chave);
+    if(!provedor.ativo||!configurado)return[];
+    return provedor.modelos.filter(modelo=>modelo.liberado).map(modelo=>({provedor,modelo}));
+  });
+}
 function sanDaJogada(fen:string,uci:string):string{
   try{const jogo=new Chess(fen);return jogo.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci[4]||'q'}).san;}catch{return uci;}
 }
@@ -258,6 +269,17 @@ app.get('/api/saude',async(_req,res)=>{
   res.json({estado:'pronto',lc0,stockfish:motorStockfish.estado()});
 });
 app.get('/api/motor/estado',(_req,res)=>res.json({motor:motorStockfish.estado()}));
+// Pública: a interface decide o que mostrar (cartão da Home, assistente /conectar). Só estes 5 campos; nunca chave, endereço ou token.
+app.get('/api/configuracao/estado',(req,res)=>{
+  res.json({
+    temModeloUtilizavel:modelosUtilizaveis().length>0,
+    servidorLocal:requisicaoLocal(req),
+    tokenAdministrativoDefinido:tokenAdministrativoDefinido(),
+    // O Express só lê o X-Forwarded-Proto quando confia no proxy (CONFIAR_PROXY=true); sem isso o cabeçalho é ignorado.
+    https:req.secure,
+    limiteJogadasModeloMinuto
+  });
+});
 
 /** ——— Sala multiplayer (presença + desafio + partida) ——— */
 const salaEntrarSchema=z.object({nome:z.string().min(2).max(40),clienteId:z.string().min(16).max(80).optional()});
@@ -399,17 +421,12 @@ app.get('/api/jogo/motores',async(_req,res)=>{
 app.get('/api/jogo/modelos',(_req,res)=>{
   // Renova os preços em segundo plano (no máximo a cada 24 h, ver precos.ts): a lista sai já, com o que está em cache, e nunca falha por causa dos preços.
   void atualizarPrecos();
-  const banco=lerBanco();
-  const modelos=banco.provedores.flatMap(p=>{
-    const configurado=p.autenticacao==='nenhuma'||Boolean(p.chave);
-    if(!p.ativo||!configurado)return[];
-    return p.modelos.filter(m=>m.liberado).map(m=>{
-      const preco=precoDoModelo(p.tipo,m.id);
-      return{
-        idPublico:idPublico(p.id,m.id),provedor:p.nome,nome:m.nome,disponivel:m.disponivel,padrao:m.padrao,
-        ...(preco?{preco:{entradaUsdPorMilhao:preco.entradaUsdPorMilhao,saidaUsdPorMilhao:preco.saidaUsdPorMilhao},estimativa:estimarCustos(p,m,preco)}:{})
-      };
-    });
+  const modelos=modelosUtilizaveis().map(({provedor:p,modelo:m})=>{
+    const preco=precoDoModelo(p.tipo,m.id);
+    return{
+      idPublico:idPublico(p.id,m.id),provedor:p.nome,nome:m.nome,disponivel:m.disponivel,padrao:m.padrao,
+      ...(preco?{preco:{entradaUsdPorMilhao:preco.entradaUsdPorMilhao,saidaUsdPorMilhao:preco.saidaUsdPorMilhao},estimativa:estimarCustos(p,m,preco)}:{})
+    };
   });
   res.json({modelos});
 });
