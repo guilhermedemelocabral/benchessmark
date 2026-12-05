@@ -24,7 +24,7 @@ export type EstiloModelo = 'cauteloso' | 'equilibrado' | 'agressivo' | 'criativo
 /** Apoio do Stockfish à escolha do modelo de linguagem. */
 export type ModoAssistenciaModelo = 'puro' | 'orientado' | 'regio';
 export type ProtocoloModelo = 'openai-chat' | 'openai-responses' | 'anthropic' | 'google';
-export type TipoProvedor = 'minimax-openai' | 'minimax-anthropic' | 'stepfun' | 'opencode-zen' | 'opencode-go' | 'llamacpp' | 'personalizado';
+export type TipoProvedor = 'minimax-openai' | 'minimax-anthropic' | 'stepfun' | 'opencode-zen' | 'opencode-go' | 'llamacpp' | 'openrouter' | 'openai' | 'anthropic' | 'google' | 'personalizado';
 export type TipoAutenticacao = 'bearer' | 'x-api-key' | 'nenhuma';
 
 export interface LadoAutomatico {

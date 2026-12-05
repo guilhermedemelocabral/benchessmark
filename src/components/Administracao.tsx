@@ -44,6 +44,10 @@ const tipoNome: Record<TipoProvedor, string> = {
   'opencode-zen': 'OpenCode Zen',
   'opencode-go': 'OpenCode Go',
   llamacpp: 'llama.cpp local',
+  openrouter: 'OpenRouter',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  google: 'Google Gemini',
   personalizado: 'Personalizado'
 };
 

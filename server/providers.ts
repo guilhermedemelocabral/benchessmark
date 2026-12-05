@@ -74,9 +74,9 @@ function cabecalhos(provedor: ProvedorInterno): Record<string, string> {
   return h;
 }
 
-function inferir(tipo: ProvedorInterno['tipo'], id: string): ProtocoloModelo {
+export function inferir(tipo: ProvedorInterno['tipo'], id: string): ProtocoloModelo {
   const n = id.toLowerCase();
-  if (tipo === 'minimax-anthropic') return 'anthropic';
+  if (tipo === 'minimax-anthropic' || tipo === 'anthropic') return 'anthropic';
   if (tipo === 'opencode-zen') {
     if (n.includes('gemini')) return 'google';
     if (n.includes('claude') || n.includes('qwen')) return 'anthropic';
