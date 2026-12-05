@@ -24,8 +24,10 @@ const LIBERADOS_SEM_SUGERIDOS = 3;
  *
  * Conferida em 2026-12-05. Todo id existe nessa data no catálogo indicado (nada de id de memória):
  * - openrouter: https://openrouter.ai/api/v1/models (ids `autor/modelo`).
- * - openai: models.dev (`openai`) e https://developers.openai.com/api/docs/models/gpt-6.2-sol (e `gpt-6.2-astra`).
- * - anthropic: models.dev (`anthropic`) e https://platform.claude.com/docs/en/about-claude/models/overview.
+ * - openai: models.dev (`openai`) e as páginas https://developers.openai.com/api/docs/models/<id> (gpt-6-luna, gpt-6.1-terra,
+ *   gpt-6.2-sol, gpt-6.2-astra: Chat Completions "Supported").
+ * - anthropic: models.dev (`anthropic`), https://platform.claude.com/docs/en/about-claude/models/overview e
+ *   https://platform.claude.com/docs/en/about-claude/model-deprecations (os quatro "Active").
  * - google: models.dev (`google`) e https://ai.google.dev/gemini-api/docs/models.
  * - minimax-openai e minimax-anthropic: models.dev (`minimax`) e a doc "List Models" de https://platform.minimax.io/docs
  *   (as duas devolvem os mesmos três ids de linguagem).
@@ -33,13 +35,15 @@ const LIBERADOS_SEM_SUGERIDOS = 3;
  * - opencode-zen e opencode-go: GET https://opencode.ai/zen/v1/models e https://opencode.ai/zen/go/v1/models, que respondem sem
  *   chave, mais models.dev (`opencode` e `opencode-go`).
  *
- * Só entra modelo que o pedido de `montarPedidoGeracao` consegue chamar, segundo a doc oficial de cada provedor:
- * - OpenAI: a doc do GPT-6 (https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md) manda tirar `temperature`
- *   quando o esforço de raciocínio não é `none` (o padrão é `medium`), e `ajustarCorpoOpenAI` só faz isso para `gpt-6.2-astra` e
- *   `gpt-6.2-sol`. Ficam de fora gpt-6-luna e gpt-6.1-terra até esse ajuste se estender a eles.
- * - Anthropic (https://platform.claude.com/docs/en/build-with-claude/thinking, "Sampling parameters"): os modelos 5.x e o
- *   Opus 4.7/4.8 respondem 400 a `temperature` diferente do padrão, e o pedido manda 0,05 ou 0. Entram só haiku-4-5, sonnet-4-6 e
- *   opus-4-6, que aceitam `temperature` e mantêm o raciocínio desligado até alguém ligá-lo.
+ * Só entra modelo que o pedido de `montarPedidoGeracao` consegue chamar, segundo a doc oficial de cada provedor (regras e URLs em
+ * `parametrosDoModelo`, server/providers.ts, desde a Tarefa 9):
+ * - OpenAI: gpt-6-luna e gpt-6.1-terra vão com `reasoning_effort: none` (com `temperature`, teto 1024); gpt-6.2-sol e
+ *   gpt-6.2-astra não aceitam `none` e vão com `low`, sem `temperature` e teto 25000.
+ * - Anthropic: haiku-5-5 vai com `thinking: disabled` e sonnet-5-5 com `thinking: between_tools`; opus-4-8 já não raciocina sem
+ *   o campo. Os três vão sem `temperature`. sonnet-4-6 fica como reserva (aceita `temperature` e não raciocina sem o campo).
+ *   Fora: opus-5-5, Fable e Mythos, que não deixam desligar o raciocínio, e a doc não diz que teto basta; opus-5, que com o
+ *   raciocínio desligado às vezes põe tags XML internas no texto (doc de thinking); e haiku-4-5-20251001, cuja aposentadoria
+ *   "não antes de 15/10/2026" já está vencida.
  * - OpenCode: o protocolo que `inferir` escolhe para o id tem de estar entre as APIs que o modelo declara, e `temperature`
  *   tem de ser aceita (campos `api` e `capabilities.temperature` da lista ao vivo).
  */
@@ -53,13 +57,16 @@ export const MODELOS_SUGERIDOS: Partial<Record<TipoProvedor, readonly string[]>>
     'openai/gpt-6.2-sol' // forte
   ],
   openai: [
+    'gpt-6-luna', // barato
+    'gpt-6.1-terra',
     'gpt-6.2-sol',
     'gpt-6.2-astra' // o mais forte
   ],
   anthropic: [
-    'claude-haiku-4-5-20251001', // barato
-    'claude-sonnet-4-6',
-    'claude-opus-4-6' // forte
+    'claude-haiku-5-5', // barato
+    'claude-sonnet-5-5',
+    'claude-opus-4-8', // forte
+    'claude-sonnet-4-6'
   ],
   google: [
     'gemini-3.5-flash-lite', // barato

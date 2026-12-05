@@ -512,9 +512,10 @@ describe('cabeçalhos e pedido de geração por tipo', () => {
   //   "max_completion_tokens" e "não é compatível com os modelos da série o";
   // - https://developers.openai.com/api/docs/guides/latest-model: para gpt-6.2-astra e gpt-6.2-sol no Chat Completions, omitir
   //   temperature, top_p, logprobs e top_logprobs.
+  // Desde a Tarefa 9 o teto desses modelos é 25000 (reserva recomendada na doc de raciocínio; regras em tests/parametros-modelo.test.ts).
   it('pedido de geração do tipo openai usa o campo conferido na doc', () => {
     const { corpo } = montarPedidoGeracao(provedor('openai', 'bearer'), modeloChat('gpt-6.2-astra'), 'sistema', 'usuário', 1);
-    expect(corpo.max_completion_tokens).toBe(1024);
+    expect(corpo.max_completion_tokens).toBe(25_000);
     expect('max_tokens' in corpo).toBe(false);
     expect('temperature' in corpo).toBe(false);
     expect(corpo.response_format).toEqual({ type: 'json_object' });

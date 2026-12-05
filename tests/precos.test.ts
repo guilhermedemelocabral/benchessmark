@@ -445,7 +445,8 @@ describe('preços e estimativas', () => {
       ['stepfun', 'step-3.5-flash-2603', 'openai-chat', 4096, true],
       ['stepfun', 'step-3.5-flash', 'openai-chat', 2048, false],
       ['stepfun', 'step-5', 'openai-chat', 2048, false],
-      ['openai', 'gpt-6.2-sol', 'openai-chat', 1024, false],
+      // 25000 desde a Tarefa 9: a doc de raciocínio da OpenAI manda reservar pelo menos 25.000 tokens (ver providers.ts).
+      ['openai', 'gpt-6.2-sol', 'openai-chat', 25_000, false],
       ['anthropic', 'claude-sonnet-4-6', 'anthropic', 1024, false],
       ['opencode-zen', 'gemini-x', 'google', 1024, false],
       ['opencode-zen', 'gpt-x', 'openai-responses', 1024, false]
@@ -477,7 +478,7 @@ describe('preços e estimativas', () => {
     });
 
     it.each<[TipoProvedor, string, number]>([
-      ['openai', 'gpt-6.2-sol', 1024],
+      ['openai', 'gpt-6.2-sol', 25_000],
       ['stepfun', 'step-3.7-flash', 4096]
     ])('%s %s: partida e caso do Benchessmark seguem as fórmulas, com saída de %i tokens', (tipo, id, saida) => {
       const provedor = provedorDe(tipo);

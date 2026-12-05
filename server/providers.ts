@@ -451,17 +451,14 @@ export function promptBase(entrada: EntradaJogada & { candidatos: CandidatoModel
 }
 
 /**
- * Campos de geração da OpenAI (Chat Completions), conferidos na doc oficial em 2026-12-05:
- * - https://developers.openai.com/api/reference/resources/chat (Create chat completion): `max_tokens` está obsoleto em favor de
- *   `max_completion_tokens` e não é compatível com os modelos da série o; `max_completion_tokens` vale para todos;
- * - https://developers.openai.com/api/docs/guides/latest-model: ao usar gpt-6.2-astra ou gpt-6.2-sol no Chat Completions,
- *   omitir `temperature`, `top_p`, `logprobs` e `top_logprobs`.
- * Outros modelos da OpenAI mantêm a `temperature`; a doc consultada não a restringe para eles.
+ * Campo de teto da OpenAI (Chat Completions), conferido na doc oficial em 2026-12-05:
+ * https://developers.openai.com/api/reference/resources/chat (Create chat completion): `max_tokens` está obsoleto em favor de
+ * `max_completion_tokens` e não é compatível com os modelos da série o; `max_completion_tokens` vale para todos e inclui os
+ * tokens de raciocínio.
  */
-function ajustarCorpoOpenAI(corpo: Record<string, unknown>, modeloId: string): void {
+function ajustarCorpoOpenAI(corpo: Record<string, unknown>): void {
   corpo.max_completion_tokens = corpo.max_tokens;
   delete corpo.max_tokens;
-  if (/^gpt-6\.2-(astra|sol)(-|$)/i.test(modeloId)) delete corpo.temperature;
 }
 
 export interface PedidoGeracaoModelo {
@@ -469,15 +466,93 @@ export interface PedidoGeracaoModelo {
   corpo: Record<string, unknown>;
 }
 
+/** O que muda no pedido conforme a família do modelo. */
+interface ParametrosDoModelo {
+  /** Se `temperature` vai no corpo. */
+  temperatura: boolean;
+  /** Teto de tokens de saída (`max_tokens` e equivalentes). */
+  limiteSaida: number;
+  /** Campos a mais no corpo, já com o nome do protocolo. */
+  extras: Record<string, unknown>;
+}
+
+const TETO_PADRAO = 1024;
+
+/**
+ * Anthropic, conferido em 2026-12-05 em https://platform.claude.com/docs/en/build-with-claude/thinking ("Sampling parameters"):
+ * nestes modelos, `temperature`, `top_p` ou `top_k` fora do padrão dão 400 em todo pedido, com ou sem raciocínio.
+ * A mesma seção diz que a API `2026-10-21` recusa `temperature` em todo modelo; aqui o cabeçalho segue `2023-06-01`.
+ */
+const ANTHROPIC_SEM_TEMPERATURA = /^claude-(?:fable-|mythos-|opus-5(?:-|$)|opus-4-[78](?:-|$)|sonnet-5(?:-|$)|haiku-5-5(?:-|$))/i;
+
+/**
+ * Anthropic, raciocínio, mesma página (tabela por modelo e valor de `thinking`, conferida em 2026-12-05). Os tokens de
+ * raciocínio contam no `max_tokens` ("they count toward `max_tokens`"), então o teto de 1024 só serve com o raciocínio desligado:
+ * - Opus 5, Sonnet 5 e Haiku 5.5 ligam o raciocínio sem o campo e aceitam `{type: "disabled"}` (Opus 5 e Haiku 5.5 só até o
+ *   esforço `high`; sem `output_config` vale o padrão, `high` no Opus 5 e `medium` no Haiku 5.5, segundo
+ *   https://platform.claude.com/docs/en/build-with-claude/effort).
+ * - Sonnet 5.5 recusa `disabled` com 400; o mais baixo é `{type: "between_tools"}` ("Up-front thinking off at `high` effort or
+ *   below"), e sem ferramentas a resposta é só texto.
+ * - Opus 5.5, Fable e Mythos não deixam desligar ("Thinking can't be turned off on these models"). Fica o esforço `low`
+ *   (`output_config.effort`, doc de effort acima), o remédio que
+ *   https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting dá para `stop_reason: "max_tokens"`. A doc
+ *   não dá um número de teto; o teto segue 1024 (ver o relatório da Tarefa 9).
+ * - Opus 4.8 e 4.7 (e os 4.6) já vêm com o raciocínio desligado quando o campo falta: nada a mandar.
+ */
+function raciocinioAnthropic(id: string): Record<string, unknown> {
+  if (/^claude-(?:opus-5|sonnet-5|haiku-5-5)$/i.test(id)) return { thinking: { type: 'disabled' } };
+  if (/^claude-sonnet-5-5$/i.test(id)) return { thinking: { type: 'between_tools' } };
+  if (/^claude-(?:opus-5-5$|fable-|mythos-)/i.test(id)) return { output_config: { effort: 'low' } };
+  return {};
+}
+
+/**
+ * OpenAI, família GPT-6, conferido em 2026-12-05:
+ * - https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md ("Unsupported parameters"): "When reasoning effort
+ *   is not `none`, remove `temperature`, `top_p`, and `top_logprobs`." O mesmo vale para gpt-6.2 em
+ *   https://developers.openai.com/api/docs/guides/latest-model.md.
+ * - Aceitam `none`: gpt-6-luna e gpt-6.1-terra (páginas https://developers.openai.com/api/docs/models/gpt-6-luna e
+ *   .../gpt-6.1-terra) e gpt-6-sol (guia do GPT-6). Com `none` não há raciocínio: a `temperature` fica e o teto 1024 basta.
+ * - Não aceitam `none`: gpt-6-astra e gpt-6.1-sol (guia do GPT-6: "use `low` instead") e gpt-6.2-astra e gpt-6.2-sol (guia do
+ *   GPT-6.2: "If you currently use `none` or `minimal`, use `low` instead"). O padrão é `medium`; mandamos `low`, o mais baixo
+ *   aceito, e tiramos a `temperature`.
+ * - https://developers.openai.com/api/docs/guides/reasoning.md ("Allocating space for reasoning"): o teto inclui o raciocínio, e
+ *   "OpenAI recommends reserving at least 25,000 tokens for reasoning and outputs". Por isso 25000 nesses modelos.
+ * Qualquer outro gpt-6* entra na regra conservadora (sem `none`).
+ */
+const OPENAI_GPT6 = /^gpt-6(?:[.-]|$)/i;
+const OPENAI_GPT6_ACEITA_NONE = /^gpt-6-(?:luna|sol)$|^gpt-6\.1-terra$/i;
+const TETO_OPENAI_COM_RACIOCINIO = 25_000;
+
 /** Modelos do StepFun que raciocinam no esforço alto: pedem `reasoning_effort` e um teto de saída maior. */
 function stepRaciocinioAlto(provedor: ProvedorInterno, modelo: ModeloAdministrativo): boolean {
   return provedor.tipo === 'stepfun' && (/^step-3\.7/i.test(modelo.id) || /^step-3\.5-flash-2603/i.test(modelo.id));
 }
 
+/**
+ * Decide, por provedor e modelo, o que varia no pedido de geração: `temperature`, teto de saída e campos de raciocínio.
+ * Os campos de `extras` têm o nome do protocolo da regra; por isso cada regra confere o protocolo do modelo.
+ * OpenRouter e OpenCode ficam no padrão: a OpenRouter diz que o provedor que não suporta um parâmetro o ignora
+ * (https://openrouter.ai/docs/guides/routing/provider-selection, "will ignore unknown parameters", 2026-12-05); a doc do OpenCode
+ * Zen não fala disso (ver o relatório da Tarefa 9).
+ */
+function parametrosDoModelo(provedor: ProvedorInterno, modelo: ModeloAdministrativo): ParametrosDoModelo {
+  const chat = modelo.protocolo === 'openai-chat';
+  if (stepRaciocinioAlto(provedor, modelo)) return { temperatura: true, limiteSaida: 4096, extras: chat ? { reasoning_effort: 'high' } : {} };
+  if (provedor.tipo === 'stepfun') return { temperatura: true, limiteSaida: 2048, extras: {} };
+  if (provedor.tipo === 'openai' && chat && OPENAI_GPT6.test(modelo.id)) {
+    if (OPENAI_GPT6_ACEITA_NONE.test(modelo.id)) return { temperatura: true, limiteSaida: TETO_PADRAO, extras: { reasoning_effort: 'none' } };
+    return { temperatura: false, limiteSaida: TETO_OPENAI_COM_RACIOCINIO, extras: { reasoning_effort: 'low' } };
+  }
+  if (provedor.tipo === 'anthropic' && modelo.protocolo === 'anthropic') {
+    return { temperatura: !ANTHROPIC_SEM_TEMPERATURA.test(modelo.id), limiteSaida: TETO_PADRAO, extras: raciocinioAnthropic(modelo.id) };
+  }
+  return { temperatura: true, limiteSaida: TETO_PADRAO, extras: {} };
+}
+
 /** Teto de tokens de saída do pedido de geração (`max_tokens` e equivalentes). Também base da estimativa de custo (precos.ts). */
 export function limiteSaidaPara(provedor: ProvedorInterno, modelo: ModeloAdministrativo): number {
-  if (stepRaciocinioAlto(provedor, modelo)) return 4096;
-  return provedor.tipo === 'stepfun' ? 2048 : 1024;
+  return parametrosDoModelo(provedor, modelo).limiteSaida;
 }
 
 export function montarPedidoGeracao(
@@ -488,25 +563,26 @@ export function montarPedidoGeracao(
   tentativa: number
 ): PedidoGeracaoModelo {
   const h = cabecalhos(provedor);
-  const temperatura = tentativa === 1 ? 0.05 : 0;
-  const limiteSaida = limiteSaidaPara(provedor, modelo);
+  const parametros = parametrosDoModelo(provedor, modelo);
+  const limiteSaida = parametros.limiteSaida;
+  const temperatura = parametros.temperatura ? { temperature: tentativa === 1 ? 0.05 : 0 } : {};
   let corpo: Record<string, unknown>;
 
   if (modelo.protocolo === 'openai-chat') {
     corpo = {
       model: modelo.id,
-      temperature: temperatura,
+      ...temperatura,
       max_tokens: limiteSaida,
       stream: false,
       response_format: { type: 'json_object' },
-      messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }]
+      messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }],
+      ...parametros.extras
     };
-    if (stepRaciocinioAlto(provedor, modelo)) corpo.reasoning_effort = 'high';
-    if (provedor.tipo === 'openai') ajustarCorpoOpenAI(corpo, modelo.id);
+    if (provedor.tipo === 'openai') ajustarCorpoOpenAI(corpo);
   } else if (modelo.protocolo === 'openai-responses') {
     corpo = {
       model: modelo.id,
-      temperature: temperatura,
+      ...temperatura,
       max_output_tokens: limiteSaida,
       input: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }]
     };
@@ -515,15 +591,16 @@ export function montarPedidoGeracao(
     corpo = {
       model: modelo.id,
       max_tokens: limiteSaida,
-      temperature: temperatura,
+      ...temperatura,
       system: sistema,
-      messages: [{ role: 'user', content: usuario }]
+      messages: [{ role: 'user', content: usuario }],
+      ...parametros.extras
     };
   } else {
     corpo = {
       systemInstruction: { parts: [{ text: sistema }] },
       contents: [{ role: 'user', parts: [{ text: usuario }] }],
-      generationConfig: { temperature: temperatura, maxOutputTokens: limiteSaida, responseMimeType: 'application/json' }
+      generationConfig: { ...temperatura, maxOutputTokens: limiteSaida, responseMimeType: 'application/json' }
     };
   }
   return { cabecalhos: h, corpo };

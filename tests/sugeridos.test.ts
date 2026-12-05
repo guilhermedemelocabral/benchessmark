@@ -144,11 +144,11 @@ describe('liberarSugeridos', () => {
 });
 
 describe('MODELOS_SUGERIDOS', () => {
-  it('cobre todo tipo conectável por chave, menos o llama.cpp local, com 1 a 6 ids sem repetição', () => {
+  it('cobre todo tipo conectável por chave, menos o llama.cpp local, com 3 a 6 ids sem repetição', () => {
     const esperados = PROVEDORES_CONECTAVEIS.map(p => p.tipo).filter(tipo => tipo !== 'llamacpp').sort();
     expect(Object.keys(MODELOS_SUGERIDOS).sort()).toEqual(esperados);
     for (const [tipo, ids] of Object.entries(MODELOS_SUGERIDOS)) {
-      expect(ids.length, tipo).toBeGreaterThanOrEqual(1);
+      expect(ids.length, tipo).toBeGreaterThanOrEqual(3);
       expect(ids.length, tipo).toBeLessThanOrEqual(6);
       expect(new Set(ids).size, tipo).toBe(ids.length);
       for (const id of ids) expect(id, `${tipo}: ${id}`).toMatch(/^[\w][\w.:/-]*$/);
