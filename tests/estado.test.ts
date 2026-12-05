@@ -4,8 +4,15 @@ import { join } from 'node:path';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../server/index';
+import { atualizarPrecos } from '../server/precos';
 import { configurarPastaDados, lerBanco, salvarBanco, type ProvedorInterno } from '../server/store';
 import type { ModeloAdministrativo, TipoProvedor } from '../src/types';
+
+// /api/jogo/modelos renova os preços em segundo plano; aqui essa atualização nunca sai para a rede nem grava em disco.
+vi.mock('../server/precos', async importOriginal => {
+  const real = await importOriginal<typeof import('../server/precos')>();
+  return { ...real, atualizarPrecos: vi.fn(() => Promise.resolve()) };
+});
 
 const CAMINHO = '/api/configuracao/estado';
 const CAMPOS = ['https', 'limiteJogadasModeloMinuto', 'servidorLocal', 'temModeloUtilizavel', 'tokenAdministrativoDefinido'];
@@ -44,6 +51,7 @@ describe('GET /api/configuracao/estado', () => {
   beforeEach(() => {
     pasta = mkdtempSync(join(tmpdir(), 'estado-chess-'));
     configurarPastaDados(pasta);
+    vi.mocked(atualizarPrecos).mockClear();
     // Um .env do dono não pode mudar o resultado: cada teste parte de um ambiente sem as variáveis desta rota.
     vi.stubEnv('TOKEN_ADMINISTRATIVO', undefined);
     vi.stubEnv('CONFIAR_PROXY', undefined);
@@ -122,6 +130,8 @@ describe('GET /api/configuracao/estado', () => {
       const depois = await request(app).get('/api/jogo/modelos');
       expect(depois.body.modelos).toHaveLength(1);
       expect((await estadoDe()).temModeloUtilizavel).toBe(true);
+      // A atualização de preços que a rota dispara é a falsa: a rede nunca foi tocada.
+      expect(atualizarPrecos).toHaveBeenCalledTimes(2);
     });
   });
 
