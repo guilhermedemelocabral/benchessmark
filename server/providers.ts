@@ -75,7 +75,9 @@ export function cabecalhos(provedor: ProvedorInterno): Record<string, string> {
     else if (provedor.autenticacao === 'bearer') h.Authorization = `Bearer ${provedor.chave}`;
   }
   // Os provedores de protocolo Anthropic exigem a versão também na listagem de modelos, não só na geração.
-  if (provedor.tipo === 'anthropic' || provedor.tipo === 'minimax-anthropic') h['anthropic-version'] = '2023-06-01';
+  // Endpoint próprio com x-api-key: pode ser um gateway no formato Anthropic, que recusa a listagem sem a versão.
+  const proprioAnthropic = provedor.tipo === 'personalizado' && provedor.autenticacao === 'x-api-key';
+  if (provedor.tipo === 'anthropic' || provedor.tipo === 'minimax-anthropic' || proprioAnthropic) h['anthropic-version'] = '2023-06-01';
   return h;
 }
 
@@ -159,6 +161,11 @@ async function lerDoProvedor(provedor: ProvedorInterno, endereco: string, maximo
   if (resposta.status === 401 || resposta.status === 403) throw new Error(MENSAGEM_CHAVE_RECUSADA);
   if (resposta.status < 200 || resposta.status >= 300) throw new Error(`O provedor respondeu com o código ${resposta.status}.`);
   return resposta.dados;
+}
+
+/** GET cru em `baseUrl + caminhoModelos`, sem normalizar: a descoberta do endpoint próprio olha a forma da resposta. */
+export function lerModelosBrutos(provedor: ProvedorInterno): Promise<unknown> {
+  return lerDoProvedor(provedor, juntarUrl(provedor.baseUrl, provedor.caminhoModelos));
 }
 
 function lerListaDeModelos(provedor: ProvedorInterno, endereco: string): Promise<unknown> {

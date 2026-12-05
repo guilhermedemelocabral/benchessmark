@@ -1,3 +1,4 @@
+import { conectarEndpointProprio, descobrirEndpoint } from './endpointProprio';
 import 'dotenv/config';
 import { Chess } from 'chess.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -534,6 +535,11 @@ app.delete('/api/administracao/provedores/:id',(req,res)=>{const {banco,indice}=
 app.post('/api/administracao/provedores/:id/descobrir',async(req,res,next)=>{try{const {banco,indice,provedor}=encontrarProvedor(req.params.id);if(indice<0||!provedor)return res.status(404).json({mensagem:'Provedor não encontrado.'});const resultado=await buscarModelos(provedor,true);provedor.modelos=sanitizarPadrao(resultado.modelos);provedor.atualizadoEm=new Date().toISOString();banco.provedores[indice]=provedor;salvarBanco(banco);res.json({provedor:publico(provedor),mensagem:resultado.usouFallback?'O endpoint não listou modelos; foi usado o catálogo conhecido.':'Modelos atualizados.'});}catch(e){next(e);}});
 app.post('/api/administracao/provedores/:id/testar',async(req,res,next)=>{try{const {provedor}=encontrarProvedor(req.params.id);if(!provedor)return res.status(404).json({mensagem:'Provedor não encontrado.'});const resultado=await buscarModelos(provedor,false);res.json({mensagem:`Conexão realizada com sucesso. ${resultado.modelos.length} modelo(s) encontrado(s).`});}catch(e){next(e);}});
 const conectarSchema=z.object({tipo:z.string().min(1).max(60),chave:z.string().max(10000),baseUrl:z.string().max(1000).optional()});
+// Endpoint próprio (BYOK custom): o servidor faz GET no endereço informado para descobrir formato, autenticação e modelos.
+const descobrirEndpointSchema=z.object({baseUrl:z.string().min(1).max(1000),chave:z.string().max(10000).default('')});
+const conectarEndpointSchema=descobrirEndpointSchema.extend({nome:z.string().max(120).optional(),liberados:z.array(z.string().min(1).max(240)).max(1000)});
+app.post('/api/administracao/endpoint-proprio/descobrir',async(req,res,next)=>{try{const dados=descobrirEndpointSchema.parse(req.body);const d=await descobrirEndpoint(dados);res.json({formato:d.formato,autenticacao:d.autenticacao,semCriptografia:d.semCriptografia,modelos:d.modelos.map(m=>({id:m.id,nome:m.nome}))});}catch(e){next(e);}});
+app.post('/api/administracao/endpoint-proprio',async(req,res,next)=>{try{res.json(await conectarEndpointProprio(conectarEndpointSchema.parse(req.body)));}catch(e){next(e);}});
 app.post('/api/administracao/conectar',async(req,res,next)=>{try{const dados=conectarSchema.parse(req.body);res.json(await conectarComChave({tipo:dados.tipo as TipoProvedor,chave:dados.chave,baseUrl:dados.baseUrl}));}catch(e){next(e);}});
 // Volta do OAuth da OpenRouter: o navegador entrega o código e o verifier; a chave nasce e fica no servidor e só o provedor mascarado sai.
 const trocarOpenRouterSchema=z.object({code:z.string().max(2000),codeVerifier:z.string().max(2000)});
