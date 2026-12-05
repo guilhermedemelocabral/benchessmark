@@ -10,7 +10,7 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { encerrarLc0, statusLc0 } from '../server/lc0';
 import { type LadoBench, rodarBenchmark } from '../server/benchmark';
-import { atualizarPrecos, estimarCustos, estimarSerie, precoDoModelo } from '../server/precos';
+import { atualizarPrecos, estimarCustos, estimarSerie, precoDoModelo, somarFaixas, textoCustoSerie } from '../server/precos';
 import { idPublico, lerBanco } from '../server/store';
 import type { FaixaUsd, NivelClassico } from '../src/types';
 
@@ -69,24 +69,22 @@ function encontrarModelo(modeloPublicoId: string) {
   return null;
 }
 
-function dolares(valor: number): string {
-  return valor.toFixed(valor < 1 ? 3 : 2);
-}
-
-/** `~US$ X a US$ Y` somando os lados modelo, `preço desconhecido` se algum não tiver preço, ou `null` se nenhum lado é modelo. */
+/**
+ * `~US$ X a US$ Y` somando os lados modelo (`até US$ Y` se algum lado só tem o teto), `preço desconhecido` se algum não tiver
+ * preço, ou `null` se nenhum lado é modelo.
+ */
 async function custoEstimadoDaSerie(lados: LadoBench[], partidas: number): Promise<string | null> {
   const modelos = lados.filter((lado) => lado.tipo === 'modelo');
   if (!modelos.length) return null;
   await atualizarPrecos();
-  let total: FaixaUsd = { tipico: 0, pior: 0 };
+  const series: FaixaUsd[] = [];
   for (const lado of modelos) {
     const achado = lado.modeloPublicoId ? encontrarModelo(lado.modeloPublicoId) : null;
     const preco = achado ? precoDoModelo(achado.provedor.tipo, achado.modelo.id) : null;
     if (!achado || !preco) return 'preço desconhecido';
-    const serie = estimarSerie(partidas, estimarCustos(achado.provedor, achado.modelo, preco).partida);
-    total = { tipico: total.tipico + serie.tipico, pior: total.pior + serie.pior };
+    series.push(estimarSerie(partidas, estimarCustos(achado.provedor, achado.modelo, preco).partida));
   }
-  return `~US$ ${dolares(total.tipico)} a US$ ${dolares(total.pior)}`;
+  return textoCustoSerie(somarFaixas(series));
 }
 
 async function main() {

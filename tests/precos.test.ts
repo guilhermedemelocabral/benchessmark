@@ -5,7 +5,9 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conectarComChave } from '../server/conectar';
 import { app } from '../server/index';
-import { atualizarPrecos, estimarCustos, estimarSerie, precoDoModelo, promptDeReferencia, tokensDeEntrada } from '../server/precos';
+import {
+  atualizarPrecos, estimarCustos, estimarSerie, precoDoModelo, promptDeReferencia, somarFaixas, textoCustoSerie, tokensDeEntrada
+} from '../server/precos';
 import { limiteSaidaPara, montarPedidoGeracao } from '../server/providers';
 import { fetchProtegido } from '../server/security';
 import { configurarPastaDados, lerBanco, salvarBanco, type ProvedorInterno } from '../server/store';
@@ -516,6 +518,25 @@ describe('preços e estimativas', () => {
       const e = estimarCustos(provedorDe('openai'), modelo(id), preco);
       expect('soTeto' in e.partida).toBe(false);
       expect('soTeto' in e.casoBenchessmark).toBe(false);
+    });
+
+    describe('custo da série no benchmark headless (somarFaixas + textoCustoSerie)', () => {
+      it('sem lado marcado: o texto de sempre, "~US$ X a US$ Y"', () => {
+        const total = somarFaixas([{ tipico: 0.1, pior: 0.3 }, { tipico: 0.02, pior: 0.5 }]);
+        expect('soTeto' in total).toBe(false);
+        expect(textoCustoSerie(total)).toBe('~US$ 0.120 a US$ 0.800');
+        expect(textoCustoSerie({ tipico: 1.5, pior: 12.25 })).toBe('~US$ 1.50 a US$ 12.25');
+      });
+
+      it('com um lado marcado (teto elevado pelo raciocínio): só o teto, "até US$ Y"', () => {
+        const astra = estimarSerie(4, estimarCustos(provedorDe('openai'), modelo('gpt-6.2-astra'), preco).partida);
+        const luna = estimarSerie(4, estimarCustos(provedorDe('openai'), modelo('gpt-6-luna'), preco).partida);
+        const total = somarFaixas([astra, luna]);
+        expect(total.soTeto).toBe(true);
+        expect(total.pior).toBeCloseTo(astra.pior + luna.pior, 12);
+        expect(textoCustoSerie(total)).toBe(`até US$ ${(astra.pior + luna.pior).toFixed(2)}`);
+        expect(textoCustoSerie({ tipico: 0.1, pior: 0.5, soTeto: true })).toBe('até US$ 0.500');
+      });
     });
 
     it('preço zero de entrada ainda estima só a saída', () => {

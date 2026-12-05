@@ -48,7 +48,7 @@ Resultado:
 
 ### 9. Modelos de raciocínio e o teto de tokens de saída
 
-Jogue alguns lances com cada modelo de raciocínio abaixo. O pedido limita a saída (`limiteSaidaPara` em `server/providers.ts`): 1024 tokens na maioria, 2048 ou 4096 no StepFun e 25000 em `gpt-6.2-sol` e `gpt-6.2-astra`, que vão com `reasoning_effort: low`. Os tokens de raciocínio podem contar nesse limite. Anote se a resposta é cortada: o lance volta vazio ou inválido e o Stockfish entra no lugar.
+Jogue alguns lances com cada modelo de raciocínio abaixo. O pedido limita a saída (`limiteSaidaPara` em `server/providers.ts`): 1024 tokens na maioria, 2048 ou 4096 no StepFun e 25000 nos modelos GPT-6 da OpenAI que não aceitam `reasoning_effort: none` (`gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra` e qualquer outro `gpt-6*` fora de `gpt-6-luna`, `gpt-6-sol` e `gpt-6.1-terra`), que vão com `reasoning_effort: low`. Os tokens de raciocínio podem contar nesse limite. Anote se a resposta é cortada: o lance volta vazio ou inválido e o Stockfish entra no lugar.
 
 - `gpt-6.2-sol`. Resultado:
 - `gpt-6.2-sol`, gasto de raciocínio: num lance, anote `usage.completion_tokens_details.reasoning_tokens` e `usage.completion_tokens` da resposta. A estimativa de custo desses modelos mostra só o teto ("até US$ X") porque esse número ainda não foi medido. Resultado (reasoning_tokens / completion_tokens): ______ / ______

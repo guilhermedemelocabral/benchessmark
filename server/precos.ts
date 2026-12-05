@@ -357,3 +357,22 @@ export function estimarCustos(
 export function estimarSerie(partidas: number, partida: FaixaUsd): FaixaUsd {
   return { tipico: partidas * partida.tipico, pior: partidas * partida.pior, ...(partida.soTeto ? { soTeto: true as const } : {}) };
 }
+
+/** Soma de várias faixas (os lados de uma série); leva `soTeto` se alguma tiver. */
+export function somarFaixas(faixas: FaixaUsd[]): FaixaUsd {
+  return {
+    tipico: faixas.reduce((soma, faixa) => soma + faixa.tipico, 0),
+    pior: faixas.reduce((soma, faixa) => soma + faixa.pior, 0),
+    ...(faixas.some(faixa => faixa.soTeto) ? { soTeto: true as const } : {})
+  };
+}
+
+function dolaresDoTerminal(valor: number): string {
+  return valor.toFixed(valor < 1 ? 3 : 2);
+}
+
+/** Custo da série no benchmark headless: "~US$ X a US$ Y" (típico a pior), ou só o teto, "até US$ Y", com `soTeto` (Ruling R13). */
+export function textoCustoSerie(total: FaixaUsd): string {
+  if (total.soTeto) return `até US$ ${dolaresDoTerminal(total.pior)}`;
+  return `~US$ ${dolaresDoTerminal(total.tipico)} a US$ ${dolaresDoTerminal(total.pior)}`;
+}
