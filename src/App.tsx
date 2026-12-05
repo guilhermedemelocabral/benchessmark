@@ -324,9 +324,9 @@ export function App() {
     setConfiguracao(null);
   }
 
-  function iniciarOnline(partida: PartidaOnlineEstado, clienteId: string, apenasAssistir = false) {
-    const souBrancas = !apenasAssistir && partida.brancasId === clienteId;
-    const souPretas = !apenasAssistir && partida.pretasId === clienteId;
+  function iniciarOnline(partida: PartidaOnlineEstado, clienteId: string, idPublico: string, apenasAssistir = false) {
+    const souBrancas = !apenasAssistir && partida.brancasId === idPublico;
+    const souPretas = !apenasAssistir && partida.pretasId === idPublico;
     const corJogador: 'w' | 'b' = souBrancas ? 'w' : souPretas ? 'b' : 'w';
     const controle = CONTROLES_TEMPO.find((c) => c.id === '10-0') ?? CONTROLES_TEMPO[0];
     if (!apenasAssistir) {
@@ -341,6 +341,7 @@ export function App() {
       estilo: 'equilibrado' as const,
       onlinePartidaId: partida.id,
       onlineClienteId: clienteId,
+      onlineIdPublico: idPublico,
       permitirDesfazer: false,
       inverterAutomaticamente: false,
       nomeBrancas: partida.nomeBrancas,

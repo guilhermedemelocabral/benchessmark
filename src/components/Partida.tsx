@@ -564,7 +564,6 @@ export function Partida({configuracao,preferencias,restaurada,aoAlterarPreferenc
     arquivarPartida(arquivo);
     setNomeUsuario(nome);
     setPartidaArquivada(true);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   },[resultado,partidaArquivada,configuracao,preferencias.nomeJogador]);
 
   // Arquiva automaticamente duelos (só motores/modelos); sem conta humana.
@@ -713,7 +712,7 @@ export function Partida({configuracao,preferencias,restaurada,aoAlterarPreferenc
             <div className="chat-mensagens">
               {chatMsgs.length===0&&<p className="chat-vazio">Nenhuma mensagem ainda. Combine estratégias ou diga oi.</p>}
               {chatMsgs.map((m)=>(
-                <div key={m.id} className={m.autorId===configuracao.onlineClienteId?'chat-msg minha':'chat-msg'}>
+                <div key={m.id} className={m.autorId===configuracao.onlineIdPublico?'chat-msg minha':'chat-msg'}>
                   <strong>{m.autorNome}</strong>
                   <span>{m.texto}</span>
                 </div>

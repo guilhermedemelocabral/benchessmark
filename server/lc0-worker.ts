@@ -17,6 +17,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import type { NivelClassico } from '../src/types';
 import { encerrarLc0, obterMotorLc0, PERFIS_LC0, statusLc0 } from './lc0';
+import { fenSchema } from './fen';
 
 const porta = Number(process.env.LC0_WORKER_PORT || 3010);
 const host = process.env.LC0_WORKER_HOST || '0.0.0.0';
@@ -49,7 +50,7 @@ app.get('/status', (_req, res) => {
 });
 
 const jogadaSchema = z.object({
-  fen: z.string().min(1).max(200),
+  fen: fenSchema,
   nivel: z.enum(['400', '800', '1000', '1200', '1400', '1600', '1800', '2000', '2200', '2500', 'maximo']).default('2000'),
   tempoDisponivelMs: z.number().nonnegative().optional()
 });

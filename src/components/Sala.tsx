@@ -15,11 +15,14 @@ interface Props {
   nomeJogador: string;
   aoVoltar: () => void;
   /** Jogador (ou espectador se apenasAssistir). */
-  aoIniciarOnline: (partida: PartidaOnlineEstado, clienteId: string, apenasAssistir?: boolean) => void;
+  aoIniciarOnline: (partida: PartidaOnlineEstado, clienteId: string, idPublico: string, apenasAssistir?: boolean) => void;
 }
 
 export function Sala({ nomeJogador, aoVoltar, aoIniciarOnline }: Props) {
+  /** Credencial deste navegador: só vai ao servidor. */
   const clienteId = useRef(obterClienteSalaId());
+  /** Id que os outros veem (brancasId, paraId, autorId). */
+  const meuId = useRef('');
   const [sala, setSala] = useState<PresencaSala[]>([]);
   const [eu, setEu] = useState<PresencaSala | null>(null);
   const [desafios, setDesafios] = useState<DesafioSala[]>([]);
@@ -44,7 +47,7 @@ export function Sala({ nomeJogador, aoVoltar, aoIniciarOnline }: Props) {
       if (dados.partidasPublicas) setPartidasPublicas(dados.partidasPublicas);
       if (dados.partida && dados.partida.status === 'ativa' && !iniciouRef.current) {
         iniciouRef.current = true;
-        aoIniciarOnline(dados.partida, clienteId.current, false);
+        aoIniciarOnline(dados.partida, clienteId.current, dados.cliente.id, false);
       }
     },
     [aoIniciarOnline]
@@ -57,7 +60,8 @@ export function Sala({ nomeJogador, aoVoltar, aoIniciarOnline }: Props) {
       try {
         const r = await salaEntrar(nomeJogador, clienteId.current);
         if (!vivo) return;
-        clienteId.current = r.cliente.id;
+        clienteId.current = r.segredo;
+        meuId.current = r.cliente.id;
         setConectado(true);
         aplicarEstado({ ...r, desafios: [], partidasPublicas: [] });
       } catch (e) {
@@ -102,7 +106,7 @@ export function Sala({ nomeJogador, aoVoltar, aoIniciarOnline }: Props) {
       const r = await salaResponder(clienteId.current, desafioId, aceitar, aceitar ? permitirEspectadoresAceite : false);
       if (r.partida && aceitar) {
         iniciouRef.current = true;
-        aoIniciarOnline(r.partida, clienteId.current, false);
+        aoIniciarOnline(r.partida, clienteId.current, meuId.current, false);
         return;
       }
       const ping = await salaPing(clienteId.current);
@@ -125,21 +129,21 @@ export function Sala({ nomeJogador, aoVoltar, aoIniciarOnline }: Props) {
         return;
       }
       // Não assiste se for um dos jogadores
-      if (partida.brancasId === clienteId.current || partida.pretasId === clienteId.current) {
+      if (partida.brancasId === meuId.current || partida.pretasId === meuId.current) {
         iniciouRef.current = true;
-        aoIniciarOnline(partida, clienteId.current, false);
+        aoIniciarOnline(partida, clienteId.current, meuId.current, false);
         return;
       }
       iniciouRef.current = true;
-      aoIniciarOnline(partida, clienteId.current, true);
+      aoIniciarOnline(partida, clienteId.current, meuId.current, true);
     } catch (e) {
       setAviso(e instanceof Error ? e.message : 'Não foi possível assistir.');
     }
   }
 
-  const outros = sala.filter((p) => p.id !== clienteId.current);
-  const desafioRecebido = desafios.find((d) => d.paraId === clienteId.current);
-  const desafioEnviado = desafios.find((d) => d.deId === clienteId.current);
+  const outros = sala.filter((p) => p.id !== meuId.current);
+  const desafioRecebido = desafios.find((d) => d.paraId === meuId.current);
+  const desafioEnviado = desafios.find((d) => d.deId === meuId.current);
   // Partidas que não sou eu jogando
   const paraAssistir = partidasPublicas.filter(
     (p) => p.status === 'ativa'

@@ -208,7 +208,10 @@ export interface ConfiguracaoJogo {
   modeloPublicoId?: string;
   /** Multiplayer online (sala). */
   onlinePartidaId?: string;
+  /** Credencial da sala (só vai ao servidor). */
   onlineClienteId?: string;
+  /** Id público na sala: o que aparece em brancasId/pretasId/autorId. */
+  onlineIdPublico?: string;
   /** Partida liberada a espectadores (ambos marcaram). */
   onlinePermitirEspectadores?: boolean;
   /** Duelos / benchmark: participante automático das brancas. */

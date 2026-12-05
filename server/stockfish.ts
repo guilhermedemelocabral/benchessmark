@@ -4,6 +4,10 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { NivelClassico } from '../src/types';
 import { CATALOGO_NIVEIS, escolherJogadaFraca, metaNivel } from '../src/lib/niveis';
+import { linhaUci } from './fen';
+import { ErroHttp } from './limite';
+
+const FILA_MAXIMA = Math.max(1, Number(process.env.STOCKFISH_FILA_MAXIMA) || 16);
 
 export interface LinhaPrincipal {
   ordem: number;
@@ -132,6 +136,8 @@ class MotorStockfishServidor {
   private esperas: EsperaLinha[] = [];
   private analise: AnaliseAtiva | null = null;
   private fila: Promise<unknown> = Promise.resolve();
+  /** Buscas na fila ou rodando; acima de FILA_MAXIMA o pedido é recusado com 503. */
+  private pendentes = 0;
   private nome = 'Stockfish 18';
   private origem: ResultadoStockfish['origem'] = 'wasm-completo';
   private encerrando = false;
@@ -229,7 +235,7 @@ class MotorStockfishServidor {
 
   private enviar(comando: string): void {
     if (!this.processo || this.processo.killed || !this.processo.stdin.writable) throw new Error('O processo do Stockfish não está disponível.');
-    this.processo.stdin.write(`${comando}\n`);
+    this.processo.stdin.write(linhaUci(comando));
   }
 
   private async iniciar(): Promise<void> {
@@ -344,7 +350,13 @@ class MotorStockfishServidor {
   }
 
   analisar(fen: string, opcoes: OpcoesAnalise = {}): Promise<ResultadoStockfish> {
-    const tarefa = this.fila.then(() => this.analisarInterno(fen, opcoes));
+    if (this.pendentes >= FILA_MAXIMA) {
+      return Promise.reject(new ErroHttp(503, 'O motor está ocupado. Tente de novo em instantes.'));
+    }
+    this.pendentes += 1;
+    const tarefa = this.fila
+      .then(() => this.analisarInterno(fen, opcoes))
+      .finally(() => { this.pendentes -= 1; });
     this.fila = tarefa.catch(() => undefined);
     return tarefa;
   }

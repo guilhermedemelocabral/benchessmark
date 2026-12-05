@@ -38,7 +38,10 @@ export async function listarModelosPublicos(): Promise<ModeloPublico[]> {
 }
 
 /** ——— Sala multiplayer ——— */
-export async function salaEntrar(nome: string, clienteId?: string): Promise<{ cliente: PresencaSala; sala: PresencaSala[] }> {
+export async function salaEntrar(
+  nome: string,
+  clienteId?: string
+): Promise<{ cliente: PresencaSala; segredo: string; sala: PresencaSala[] }> {
   const resposta = await fetch('/api/sala/entrar', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -99,8 +102,8 @@ export async function salaResponder(
 }
 
 export async function salaObterPartida(id: string, clienteId?: string): Promise<PartidaOnlineEstado> {
-  const q = clienteId ? `?clienteId=${encodeURIComponent(clienteId)}` : '';
-  const resposta = await fetch(`/api/sala/partida/${id}${q}`);
+  const headers: Record<string, string> = clienteId ? { 'x-cliente-sala': clienteId } : {};
+  const resposta = await fetch(`/api/sala/partida/${id}`, { headers });
   const dados = await interpretar<{ partida: PartidaOnlineEstado }>(resposta);
   return dados.partida;
 }

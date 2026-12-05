@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { Chess } from 'chess.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
@@ -36,6 +37,8 @@ import {
   tokenAgenteValido,
   voltarLanceAgente
 } from './agent';
+import { fenSchema } from './fen';
+import { ErroHttp, limitarPorIp } from './limite';
 import { motorStockfish } from './stockfish';
 import { idPublico, lerBanco, novoId, publico, salvarBanco, type ProvedorInterno } from './store';
 
@@ -167,16 +170,37 @@ app.get('/agent/:token/level/:nivel',(req,res,next)=>{void comTokenAgente(req,re
 }).catch(next);});
 
 function enderecoLocal(req:Request){const remoto=(req.socket.remoteAddress||'').replace('::ffff:','');return remoto==='127.0.0.1'||remoto==='::1'||remoto.startsWith('127.');}
+const HOSTS_LOCAIS=new Set(['localhost','127.0.0.1','[::1]']);
+/**
+ * Pedido feito neste computador, sem proxy no meio.
+ * Atrás de nginx o socket é sempre 127.0.0.1: os cabeçalhos de proxy denunciam o pedido externo.
+ * O Host local barra DNS rebinding (página maliciosa apontando um domínio para 127.0.0.1).
+ */
+export function requisicaoLocal(req:Request):boolean{
+  if(!enderecoLocal(req))return false;
+  if(req.header('x-forwarded-for')||req.header('x-real-ip')||req.header('forwarded'))return false;
+  const host=(req.header('host')||'').toLowerCase().replace(/:\d+$/,'');
+  return HOSTS_LOCAIS.has(host);
+}
+function tokenAdministrativoValido(req:Request):boolean{
+  const esperado=process.env.TOKEN_ADMINISTRATIVO?.trim();
+  if(!esperado)return false;
+  const recebido=req.header('x-token-administrativo')||'';
+  const a=createHash('sha256').update(recebido).digest();
+  const b=createHash('sha256').update(esperado).digest();
+  return timingSafeEqual(a,b);
+}
 function protegerAdministracao(req:Request,res:Response,next:NextFunction){
-  const token=process.env.TOKEN_ADMINISTRATIVO?.trim();
-  // Se há token configurado, exige senha (protege VPS atrás de nginx 127.0.0.1).
-  if(token){
-    if(req.header('x-token-administrativo')===token)return next();
+  // Com token configurado, ele é exigido sempre (inclusive neste computador).
+  if(process.env.TOKEN_ADMINISTRATIVO?.trim()){
+    if(tokenAdministrativoValido(req))return next();
     return res.status(403).json({mensagem:'Senha de administração inválida ou ausente.'});
   }
-  if(enderecoLocal(req))return next();
-  if(process.env.ADMINISTRACAO_REMOTA==='true')return next();
-  res.status(403).json({mensagem:'A administração está disponível somente no computador local.'});
+  if(requisicaoLocal(req))return next();
+  // Acesso remoto sem token nunca é liberado, mesmo com ADMINISTRACAO_REMOTA=true.
+  res.status(403).json({mensagem:process.env.ADMINISTRACAO_REMOTA==='true'
+    ?'Administração remota exige TOKEN_ADMINISTRATIVO no .env.'
+    :'A administração está disponível somente no computador local.'});
 }
 function controleDeCancelamento(req:Request,res:Response):{sinal:AbortSignal;limpar:()=>void}{
   const controle=new AbortController();
@@ -188,20 +212,27 @@ function controleDeCancelamento(req:Request,res:Response):{sinal:AbortSignal;lim
 app.use('/api/administracao',protegerAdministracao);
 app.use('/api/benchessmark',protegerAdministracao);
 
+// Limites por IP nas rotas que gastam CPU ou créditos de modelo. Pedidos deste computador não contam.
+if(process.env.CONFIAR_PROXY==='true')app.set('trust proxy','loopback');
+const limitePorMinuto=(variavel:string,padrao:number)=>Math.max(1,Number(process.env[variavel])||padrao);
+app.use(['/api/motor/jogada','/api/jogo/motor/jogada'],limitarPorIp({maximo:limitePorMinuto('LIMITE_JOGADAS_MOTOR_MINUTO',60),isentar:requisicaoLocal}));
+app.use('/api/motor/analisar',limitarPorIp({maximo:limitePorMinuto('LIMITE_ANALISES_MINUTO',20),isentar:requisicaoLocal}));
+app.use('/api/jogo/modelo/jogada',limitarPorIp({maximo:limitePorMinuto('LIMITE_JOGADAS_MODELO_MINUTO',30),isentar:requisicaoLocal}));
+
 const protocolo=z.enum(['openai-chat','openai-responses','anthropic','google']);
 const nivelEnum=z.enum(['400','800','1000','1200','1400','1600','1800','2000','2200','2500','maximo']);
 const modeloSchema=z.object({id:z.string().min(1).max(240),nome:z.string().min(1).max(240),protocolo,liberado:z.boolean(),disponivel:z.boolean(),manual:z.boolean(),padrao:z.boolean()});
 const provedorSchema=z.object({id:z.string().optional(),nome:z.string().min(1).max(120),tipo:z.enum(['minimax-openai','minimax-anthropic','stepfun','opencode-zen','opencode-go','llamacpp','personalizado']),baseUrl:z.string().min(1).max(1000),ativo:z.boolean().default(true),autenticacao:z.enum(['bearer','x-api-key','nenhuma']),caminhoModelos:z.string().max(500),caminhoGeracao:z.string().max(500),tempoLimiteMs:z.number().int().min(3000).max(120000),modelos:z.array(modeloSchema).max(1000).default([]),chave:z.string().max(10000).optional()});
-const jogadaSchema=z.object({modeloPublicoId:z.string().min(1),fen:z.string().min(1).max(200),pgn:z.string().max(100000),cor:z.enum(['w','b']),jogadasLegais:z.array(z.string()).max(300).optional(),jogadasSan:z.array(z.string()).max(300).optional(),estilo:z.enum(['cauteloso','equilibrado','agressivo','criativo']),assistencia:z.enum(['puro','orientado','regio']).default('regio'),tempoBrancas:z.number().nonnegative(),tempoPretas:z.number().nonnegative(),controle:z.string().max(120),idPartida:z.string().min(1).max(120),idPosicao:z.string().min(1).max(120)});
+const jogadaSchema=z.object({modeloPublicoId:z.string().min(1),fen:fenSchema,pgn:z.string().max(100000),cor:z.enum(['w','b']),jogadasLegais:z.array(z.string()).max(300).optional(),jogadasSan:z.array(z.string()).max(300).optional(),estilo:z.enum(['cauteloso','equilibrado','agressivo','criativo']),assistencia:z.enum(['puro','orientado','regio']).default('regio'),tempoBrancas:z.number().nonnegative(),tempoPretas:z.number().nonnegative(),controle:z.string().max(120),idPartida:z.string().min(1).max(120),idPosicao:z.string().min(1).max(120)});
 const motorJogadaSchema=z.object({
   motor:z.enum(['lc0','stockfish']).default('stockfish'),
-  fen:z.string().min(1).max(200),
+  fen:fenSchema,
   nivel:nivelEnum.default('2000'),
   tempoDisponivelMs:z.number().nonnegative().optional(),
   idPartida:z.string().min(1).max(120).optional(),
   idPosicao:z.string().min(1).max(120).optional()
 });
-const motorAnaliseSchema=z.object({fen:z.string().min(1).max(200),tempoMs:z.number().int().min(50).max(30000).default(1200),multiPv:z.number().int().min(1).max(20).default(5)});
+const motorAnaliseSchema=z.object({fen:fenSchema,tempoMs:z.number().int().min(50).max(30000).default(1200),multiPv:z.number().int().min(1).max(20).default(5)});
 const benchessmarkSchema=z.object({modeloPublicoId:z.string().min(1),casoId:z.string().min(1),modo:z.enum(['puro','orientado','regio']).default('puro')});
 
 function sanitizarPadrao(modelos:ModeloAdministrativo[]):ModeloAdministrativo[]{const liberados=modelos.filter(m=>m.liberado);let padraoUsado=false;return modelos.map(m=>{const padrao=m.liberado&&m.padrao&&!padraoUsado;if(padrao)padraoUsado=true;return{...m,padrao};}).map((m,i,t)=>!t.some(x=>x.padrao)&&liberados.length&&m.id===liberados[0].id?{...m,padrao:true}:m);}
@@ -226,7 +257,7 @@ app.get('/api/saude',async(_req,res)=>{
 app.get('/api/motor/estado',(_req,res)=>res.json({motor:motorStockfish.estado()}));
 
 /** ——— Sala multiplayer (presença + desafio + partida) ——— */
-const salaEntrarSchema=z.object({nome:z.string().min(2).max(40),clienteId:z.string().min(8).max(80).optional()});
+const salaEntrarSchema=z.object({nome:z.string().min(2).max(40),clienteId:z.string().min(16).max(80).optional()});
 const salaPingSchema=z.object({clienteId:z.string().min(8).max(80)});
 const salaDesafioSchema=z.object({
   deId:z.string().min(8).max(80),
@@ -286,7 +317,8 @@ app.get('/api/sala/partidas-publicas',(_req,res)=>{
 });
 app.get('/api/sala/partida/:id',(req,res,next)=>{
   try{
-    const clienteId=typeof req.query.clienteId==='string'?req.query.clienteId:undefined;
+    // A credencial vem no cabeçalho, nunca na URL (que cai em log de proxy).
+    const clienteId=req.header('x-cliente-sala')||undefined;
     const p=obterPartida(req.params.id,clienteId);
     if(!p)return res.status(404).json({mensagem:'Partida não encontrada.'});
     res.json({partida:p});
@@ -435,7 +467,8 @@ const benchmarkSchema=z.object({
 });
 app.post('/api/benchmark/rodar',async(req,res,next)=>{
   try{
-    if(!enderecoLocal(req)&&process.env.BENCHMARK_REMOTO!=='true'){
+    const remotoPermitido=process.env.BENCHMARK_REMOTO==='true'&&tokenAdministrativoValido(req);
+    if(!requisicaoLocal(req)&&!remotoPermitido){
       return res.status(403).json({mensagem:'Benchmark headless só é permitido neste computador.'});
     }
     const entrada=benchmarkSchema.parse(req.body);
@@ -459,7 +492,7 @@ app.post('/api/administracao/provedores/:id/testar',async(req,res,next)=>{try{co
 
 const dist=resolve(process.cwd(),'dist');if(existsSync(dist)){app.use(express.static(dist,{index:false,maxAge:'1h'}));app.use((req,res,next)=>{if(req.method==='GET'&&!req.path.startsWith('/api/')&&!req.path.startsWith('/agent'))return res.sendFile(resolve(dist,'index.html'));next();});}
 app.use((req,res)=>res.status(404).json({mensagem:'Caminho não encontrado.'}));
-app.use((erro:unknown,_req:Request,res:Response,_next:NextFunction)=>{let mensagem='Não foi possível concluir a operação.';let status=500;if(erro instanceof z.ZodError){mensagem='Os dados enviados não são válidos.';status=400;}else if(erro instanceof Error){mensagem=erro.message;status=/chave|autoriz|recusada/i.test(mensagem)?401:/não encontrado/i.test(mensagem)?404:/endereço|dados|posição|cor/i.test(mensagem)?400:502;}console.error(`[servidor] ${mensagem.replace(/Bearer\s+\S+/gi,'Bearer [oculto]').replace(/[A-Za-z0-9_-]{24,}/g,'[dado oculto]')}`);res.status(status).json({mensagem});});
+app.use((erro:unknown,_req:Request,res:Response,_next:NextFunction)=>{let mensagem='Não foi possível concluir a operação.';let status=500;if(erro instanceof z.ZodError){mensagem='Os dados enviados não são válidos.';status=400;}else if(erro instanceof ErroHttp){mensagem=erro.message;status=erro.status;}else if(erro instanceof Error){mensagem=erro.message;status=/chave|autoriz|recusada/i.test(mensagem)?401:/não encontrado/i.test(mensagem)?404:/endereço|dados|posição|cor/i.test(mensagem)?400:502;}console.error(`[servidor] ${mensagem.replace(/Bearer\s+\S+/gi,'Bearer [oculto]').replace(/[A-Za-z0-9_-]{24,}/g,'[dado oculto]')}`);res.status(status).json({mensagem});});
 
 const porta=Number(process.env.PORT||3000);const host=process.env.APP_HOST||'127.0.0.1';
 let servidorHttp:ReturnType<typeof app.listen>|null=null;

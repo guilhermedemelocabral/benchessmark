@@ -584,7 +584,7 @@ function agendarCpuSeNecessario(): void {
             } else {
               avaliarTermino(jogo, p);
             }
-          } catch (e2) {
+          } catch {
             p.cpuErro = `CPU falhou: ${msg}`;
           }
           p.cpuBusy = false;

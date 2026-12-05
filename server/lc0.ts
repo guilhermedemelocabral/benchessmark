@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
 import { CATALOGO_NIVEIS } from '../src/lib/niveis';
+import { linhaUci } from './fen';
 import type { NivelClassico } from '../src/types';
 
 export interface StatusLc0 {
@@ -28,7 +29,18 @@ function tokenRemotoLc0(): string {
   return process.env.LC0_REMOTO_TOKEN?.trim() || process.env.LC0_WORKER_TOKEN?.trim() || '';
 }
 
-async function fetchRemoto<T>(path: string, init?: RequestInit & { signal?: AbortSignal }): Promise<T> {
+/** Prazo do /saude remoto: se o Tailscale cair, a tela de motores não pode ficar pendurada. */
+const PRAZO_SAUDE_REMOTA_MS = 3_000;
+/** Prazo de uma jogada remota: o worker desiste em 90 s no nível máximo; 10 s a mais para a rede. */
+const PRAZO_JOGADA_REMOTA_MS = 100_000;
+/** Resultado do /saude reaproveitado por este tempo, para não bater no worker a cada pedido. */
+const CACHE_SAUDE_REMOTA_MS = 5_000;
+
+async function fetchRemoto<T>(
+  path: string,
+  init: RequestInit & { signal?: AbortSignal } = {},
+  prazoMs = PRAZO_JOGADA_REMOTA_MS
+): Promise<T> {
   const base = urlRemotoLc0();
   if (!base) throw new Error('LC0_REMOTO_URL não configurada.');
   const headers: Record<string, string> = {
@@ -38,7 +50,15 @@ async function fetchRemoto<T>(path: string, init?: RequestInit & { signal?: Abor
   const token = tokenRemotoLc0();
   if (token) headers['x-lc0-token'] = token;
   if (init?.body) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${base}${path}`, { ...init, headers, signal: init?.signal });
+  const prazo = AbortSignal.timeout(prazoMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, prazo]) : prazo;
+  let res: globalThis.Response;
+  try {
+    res = await fetch(`${base}${path}`, { ...init, headers, signal });
+  } catch (erro) {
+    if (prazo.aborted) throw new Error(`Worker Leela não respondeu em ${Math.round(prazoMs / 1000)} s.`);
+    throw erro;
+  }
   const dados = (await res.json().catch(() => ({ mensagem: 'Resposta inválida do worker Leela.' }))) as T & {
     mensagem?: string;
   };
@@ -185,6 +205,17 @@ class MotorLc0 {
   async atualizarStatusRemoto(): Promise<StatusLc0> {
     const remoto = urlRemotoLc0();
     if (!remoto) return this.status();
+    const cache = this.statusRemotoCache;
+    if (cache && Date.now() - cache.em < CACHE_SAUDE_REMOTA_MS) return cache.valor;
+    this.saudeEmCurso ??= this.buscarSaudeRemota(remoto).finally(() => {
+      this.saudeEmCurso = null;
+    });
+    return this.saudeEmCurso;
+  }
+
+  private saudeEmCurso: Promise<StatusLc0> | null = null;
+
+  private async buscarSaudeRemota(remoto: string): Promise<StatusLc0> {
     try {
       const dados = await fetchRemoto<{
         disponivel?: boolean;
@@ -194,7 +225,7 @@ class MotorLc0 {
         backend?: string;
         versao?: string;
         estado?: string;
-      }>('/saude', { method: 'GET' });
+      }>('/saude', { method: 'GET' }, PRAZO_SAUDE_REMOTA_MS);
       const valor: StatusLc0 = {
         disponivel: Boolean(dados.disponivel ?? dados.estado === 'pronto'),
         origem: 'remoto',
@@ -227,7 +258,7 @@ class MotorLc0 {
 
   private enviar(cmd: string) {
     if (!this.proc?.stdin.writable) throw new Error('Lc0 não está em execução.');
-    this.proc.stdin.write(`${cmd}\n`);
+    this.proc.stdin.write(linhaUci(cmd));
   }
 
   private esperar(predicado: (l: string) => boolean, timeoutMs: number, signal?: AbortSignal): Promise<string> {

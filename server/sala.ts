@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const TIMEOUT_PRESENCA_MS = 25_000;
 const MAX_NOME = 40;
@@ -109,15 +109,35 @@ function limparAusentes(agora = Date.now()): void {
   }
 }
 
+/**
+ * O id que o navegador guarda é a credencial (segredo) e nunca sai do servidor.
+ * Para os outros jogadores e espectadores só vai este id público, derivado dele.
+ */
+export function idPublicoSala(segredo: string): string {
+  return `j_${createHash('sha256').update(segredo).digest('hex').slice(0, 24)}`;
+}
+
+function segredoPorIdPublico(idPublico: string): string | undefined {
+  for (const segredo of presencas.keys()) if (idPublicoSala(segredo) === idPublico) return segredo;
+  return undefined;
+}
+
+function publicoDesafio(d: DesafioPublico): DesafioPublico {
+  return { ...d, deId: idPublicoSala(d.deId), paraId: idPublicoSala(d.paraId) };
+}
+
 function ehJogador(part: PartidaOnlinePublica, clienteId: string): boolean {
   return clienteId === part.brancasId || clienteId === part.pretasId;
 }
 
-export function entrarSala(nomeBruto: string, clienteId?: string): { cliente: PresencaPublica; sala: PresencaPublica[] } {
+export function entrarSala(
+  nomeBruto: string,
+  clienteId?: string
+): { cliente: PresencaPublica; segredo: string; sala: PresencaPublica[] } {
   limparAusentes();
   const nome = limparNome(nomeBruto);
   if (nome.length < 2) throw new Error('Informe um nome com pelo menos 2 caracteres.');
-  const id = clienteId && clienteId.length >= 8 ? clienteId : randomUUID();
+  const id = clienteId && clienteId.length >= 16 ? clienteId : randomUUID();
   const agora = Date.now();
   const anterior = presencas.get(id);
   const presenca: PresencaInterna = {
@@ -134,7 +154,7 @@ export function entrarSala(nomeBruto: string, clienteId?: string): { cliente: Pr
     presenca.partidaId = undefined;
   }
   presencas.set(id, presenca);
-  return { cliente: publicoPresenca(presenca), sala: listarSala() };
+  return { cliente: publicoPresenca(presenca), segredo: id, sala: listarSala() };
 }
 
 export function pingSala(clienteId: string): {
@@ -157,7 +177,7 @@ export function pingSala(clienteId: string): {
   return {
     cliente: publicoPresenca(p),
     sala: listarSala(),
-    desafios: desafiosParaMim,
+    desafios: desafiosParaMim.map(publicoDesafio),
     partida,
     partidasPublicas: listarPartidasPublicas()
   };
@@ -197,8 +217,10 @@ export function listarPartidasPublicas(): PartidaPublicaResumo[] {
     }));
 }
 
-export function desafiar(deId: string, paraId: string, permitirEspectadores = false): DesafioPublico {
+export function desafiar(deId: string, paraIdPublico: string, permitirEspectadores = false): DesafioPublico {
   limparAusentes();
+  const paraId = segredoPorIdPublico(paraIdPublico);
+  if (!paraId) throw new Error('Um dos jogadores não está na sala.');
   if (deId === paraId) throw new Error('Não é possível desafiar a si mesmo.');
   const de = presencas.get(deId);
   const para = presencas.get(paraId);
@@ -221,7 +243,7 @@ export function desafiar(deId: string, paraId: string, permitirEspectadores = fa
   de.desafioPendenteId = desafio.id;
   para.status = 'ocupado';
   para.desafioPendenteId = desafio.id;
-  return desafio;
+  return publicoDesafio(desafio);
 }
 
 export function responderDesafio(
@@ -386,7 +408,7 @@ function liberarJogadoresDaPartida(part: PartidaOnlinePublica): void {
 }
 
 function publicoPresenca(p: PresencaInterna): PresencaPublica {
-  return { id: p.id, nome: p.nome, status: p.status, desde: p.desde, ultimoPing: p.ultimoPing };
+  return { id: idPublicoSala(p.id), nome: p.nome, status: p.status, desde: p.desde, ultimoPing: p.ultimoPing };
 }
 
 function publicoPartida(
@@ -395,8 +417,8 @@ function publicoPartida(
 ): PartidaOnlinePublica {
   return {
     id: p.id,
-    brancasId: p.brancasId,
-    pretasId: p.pretasId,
+    brancasId: idPublicoSala(p.brancasId),
+    pretasId: idPublicoSala(p.pretasId),
     nomeBrancas: p.nomeBrancas,
     nomePretas: p.nomePretas,
     fen: p.fen,
@@ -408,6 +430,6 @@ function publicoPartida(
     ultimoLance: p.ultimoLance,
     atualizadaEm: p.atualizadaEm,
     permitirEspectadores: p.permitirEspectadores,
-    chat: opts?.incluirChat ? [...(p.chat ?? [])] : []
+    chat: opts?.incluirChat ? (p.chat ?? []).map((m) => ({ ...m, autorId: idPublicoSala(m.autorId) })) : []
   };
 }
