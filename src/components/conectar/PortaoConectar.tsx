@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { validarTokenAdmin } from '../../lib/adminAuth';
+import { mensagemDoToken, validarTokenAdmin } from '../../lib/adminAuth';
 import { Icone } from '../Icone';
 
 const GERAR_TOKEN = `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`;
@@ -49,10 +49,10 @@ export function PedirToken({ aoLiberar }: { aoLiberar: () => void }) {
     }
     setConferindo(true);
     setErro('');
-    const aceito = await validarTokenAdmin(valor);
+    const resultado = await validarTokenAdmin(valor);
     setConferindo(false);
-    if (aceito) aoLiberar();
-    else setErro('O servidor recusou esse token. Confira o valor de TOKEN_ADMINISTRATIVO no .env.');
+    if (resultado === 'aceito') aoLiberar();
+    else setErro(mensagemDoToken(resultado));
   }
 
   return (

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { EstadoConfiguracao, ModoJogo, PartidaArquivada, Preferencias } from '../types';
-import { adminAutenticado, validarTokenAdmin } from '../lib/adminAuth';
+import { adminAutenticado, mensagemDoToken, validarTokenAdmin } from '../lib/adminAuth';
 import { Icone } from './Icone';
 import { Peca } from './Peca';
 
@@ -110,16 +110,16 @@ export function Inicio({
     }
     setConferindoSenha(true);
     setErroSenha('');
-    const aceito = await validarTokenAdmin(valor);
+    const resultado = await validarTokenAdmin(valor);
     setConferindoSenha(false);
-    if (aceito) {
+    if (resultado === 'aceito') {
       setSenha('');
       setPedirSenha(false);
       aoAbrirAdministracao();
       return;
     }
     setSenha('');
-    setErroSenha('O servidor recusou essa senha. Confira o valor de TOKEN_ADMINISTRATIVO no .env.');
+    setErroSenha(mensagemDoToken(resultado));
   }
 
   function escolher(modo: ModoJogo) {

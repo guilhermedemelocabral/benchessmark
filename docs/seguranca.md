@@ -34,9 +34,12 @@ location / {
 E no `.env`:
 
 ```dotenv
-TOKEN_ADMINISTRATIVO=um-segredo-longo
+TOKEN_ADMINISTRATIVO=cole-aqui-o-valor-gerado
 CONFIAR_PROXY=true
 ```
+
+Gere um token aleatório em vez de inventar um. Por exemplo, `openssl rand -hex 32` (Linux, macOS ou Git Bash) ou
+`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` em qualquer sistema com Node. Nunca use o texto do exemplo.
 
 - `Host $host` e `X-Forwarded-For` fazem o servidor reconhecer o visitante como externo. Mesmo assim, o token é a proteção que não depende do proxy: com ele, a administração e `/conectar` pedem o token sempre.
 - `X-Forwarded-For` com `CONFIAR_PROXY=true` dá o IP real ao limite por minuto.

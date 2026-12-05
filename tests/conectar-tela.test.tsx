@@ -4,6 +4,7 @@ import type { CasoBenchessmark, EstadoConfiguracao, ModeloPublico, ProvedorAdmin
 
 // A tela fala com o servidor só por api.ts; aqui cada função vira um dublê.
 vi.mock('../src/lib/api', () => ({
+  MENSAGEM_SEM_SERVIDOR: 'Não foi possível falar com o servidor.',
   obterEstadoConfiguracao: vi.fn(),
   conectarChave: vi.fn(),
   trocarCodigoOpenRouter: vi.fn(),
@@ -25,6 +26,7 @@ import { guardarPkce, lerPkce } from '../src/lib/pkce';
 import { PREFERENCIAS_PADRAO } from '../src/lib/storage';
 import { Benchessmark } from '../src/components/Benchessmark';
 import { Conectar } from '../src/components/Conectar';
+import { Administracao } from '../src/components/Administracao';
 import { Inicio } from '../src/components/Inicio';
 import { PrepararPartida } from '../src/components/PrepararPartida';
 
@@ -141,6 +143,15 @@ describe('senha da área restrita no Início (spec §2)', () => {
     expect(sessionStorage.length).toBe(0);
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect((init.headers as Record<string, string>)['x-token-administrativo']).toBe('token-digitado');
+  });
+
+  it('sem rede: avisa que não falou com o servidor, sem chamar de senha errada', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    const aoAbrirAdministracao = abrirAreaRestrita();
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent(/Não foi possível falar com o servidor/);
+    expect(alerta).not.toHaveTextContent(/recusou/);
+    expect(aoAbrirAdministracao).not.toHaveBeenCalled();
   });
 
   it('token aceito (200): guarda e abre a administração', async () => {
@@ -401,7 +412,7 @@ describe('validarTokenAdmin', () => {
   it('validarTokenAdmin com 403 não grava sessão', async () => {
     const fetchMock = vi.fn(async () => Response.json({ mensagem: 'Senha de administração inválida ou ausente.' }, { status: 403 }));
     vi.stubGlobal('fetch', fetchMock);
-    expect(await validarTokenAdmin('token-errado')).toBe(false);
+    expect(await validarTokenAdmin('token-errado')).toBe('recusado');
     expect(adminAutenticado()).toBe(false);
     expect(tokenAdmin()).toBeNull();
     expect(sessionStorage.length).toBe(0);
@@ -412,9 +423,51 @@ describe('validarTokenAdmin', () => {
 
   it('validarTokenAdmin com 200 grava a sessão e o token', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ provedores: [] })));
-    expect(await validarTokenAdmin('  token-certo  ')).toBe(true);
+    expect(await validarTokenAdmin('  token-certo  ')).toBe('aceito');
     expect(adminAutenticado()).toBe(true);
     expect(tokenAdmin()).toBe('token-certo');
+  });
+
+  it('validarTokenAdmin sem rede ou com 500 devolve sem-servidor e não grava nada', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    expect(await validarTokenAdmin('token')).toBe('sem-servidor');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ mensagem: 'erro' }, { status: 500 })));
+    expect(await validarTokenAdmin('token')).toBe('sem-servidor');
+    expect(sessionStorage.length).toBe(0);
+  });
+});
+
+describe('Administração: senha conferida no servidor', () => {
+  function abrirAdministracao() {
+    vi.mocked(listarProvedores).mockClear();
+    render(<Administracao aoVoltar={vi.fn()} aoAbrirLab={vi.fn()} aoAbrirBenchessmark={vi.fn()} aoAbrirConectar={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'qualquer-coisa' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+  }
+
+  it('senha recusada (403) não abre o painel nem guarda nada', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ mensagem: 'Senha de administração inválida ou ausente.' }, { status: 403 })));
+    abrirAdministracao();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/recusou esse token/);
+    expect(screen.getByLabelText('Senha')).toBeInTheDocument();
+    expect(sessionStorage.length).toBe(0);
+    expect(listarProvedores).not.toHaveBeenCalled();
+  });
+
+  it('sem rede, diz que não falou com o servidor (não chama de senha errada)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    abrirAdministracao();
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent(/Não foi possível falar com o servidor/);
+    expect(alerta).not.toHaveTextContent(/recusou/);
+  });
+
+  it('senha aceita (200) abre o painel e carrega os provedores', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ provedores: [] })));
+    vi.mocked(listarProvedores).mockResolvedValue([]);
+    abrirAdministracao();
+    await waitFor(() => expect(listarProvedores).toHaveBeenCalled());
+    expect(tokenAdmin()).toBe('qualquer-coisa');
   });
 });
 

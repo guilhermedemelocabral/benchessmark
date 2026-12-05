@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { tokenAdmin, validarTokenAdmin } from '../lib/adminAuth';
-import { conectarChave, desconectarChave, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter } from '../lib/api';
+import { MENSAGEM_SEM_SERVIDOR, conectarChave, desconectarChave, listarProvedores, obterEstadoConfiguracao, trocarCodigoOpenRouter } from '../lib/api';
 import { modelosLiberados } from '../lib/conectar';
 import { lerPkce, limparPkce } from '../lib/pkce';
 import type { EstadoConfiguracao, ProvedorAdministrativo, ResultadoConexao, TipoProvedor } from '../types';
@@ -29,8 +29,6 @@ interface Mensagem {
 
 const CAMINHO_VOLTA = '/conectar/openrouter';
 const MENSAGEM_RECOMECE = 'A volta da OpenRouter não confere com esta aba. Recomece a conexão.';
-
-const MENSAGEM_SEM_SERVIDOR = 'Não foi possível falar com o servidor.';
 
 /**
  * Mensagem para a tela. O `fetch` rejeita com `TypeError` ("Failed to fetch", em inglês) quando a rede falha; esse vira a frase em
@@ -117,8 +115,8 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, aoJogarContraIa, irPa
         // Com token definido o servidor o exige sempre, até neste computador (protegerAdministracao).
         if (e.tokenAdministrativoDefinido) {
           const guardado = tokenAdmin();
-          const aceito = guardado ? await validarTokenAdmin(guardado) : false;
-          if (ativo) setAcesso(aceito ? 'liberado' : 'token');
+          const resultado = guardado ? await validarTokenAdmin(guardado) : 'recusado';
+          if (ativo) setAcesso(resultado === 'aceito' ? 'liberado' : 'token');
           return;
         }
         setAcesso(e.servidorLocal ? 'liberado' : 'instrucoes');

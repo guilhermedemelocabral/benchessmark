@@ -19,6 +19,19 @@ import type {
 } from '../types';
 import { tokenAdmin } from './adminAuth';
 
+/** Texto para quando o navegador não alcança o servidor (o `fetch` lança `TypeError: Failed to fetch`, em inglês). */
+export const MENSAGEM_SEM_SERVIDOR = 'Não foi possível falar com o servidor.';
+
+/** `fetch` com a falha de rede traduzida; o resto (inclusive `AbortError`) passa como veio. */
+async function buscar(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (erro) {
+    if (erro instanceof TypeError) throw new Error(MENSAGEM_SEM_SERVIDOR);
+    throw erro;
+  }
+}
+
 async function interpretar<T>(resposta: Response): Promise<T> {
   const dados = (await resposta.json().catch(() => ({ mensagem: 'A resposta do servidor não pôde ser lida.' }))) as T & {
     mensagem?: string;
@@ -35,7 +48,7 @@ function cabecalhosAdmin(extra?: Record<string, string>): Record<string, string>
 }
 
 export async function listarModelosPublicos(): Promise<ModeloPublico[]> {
-  const resposta = await fetch('/api/jogo/modelos');
+  const resposta = await buscar('/api/jogo/modelos');
   const dados = await interpretar<{ modelos: ModeloPublico[] }>(resposta);
   return dados.modelos;
 }
@@ -45,7 +58,7 @@ export async function salaEntrar(
   nome: string,
   clienteId?: string
 ): Promise<{ cliente: PresencaSala; segredo: string; sala: PresencaSala[] }> {
-  const resposta = await fetch('/api/sala/entrar', {
+  const resposta = await buscar('/api/sala/entrar', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nome, clienteId })
@@ -60,7 +73,7 @@ export async function salaPing(clienteId: string): Promise<{
   partida?: PartidaOnlineEstado;
   partidasPublicas?: PartidaPublicaResumo[];
 }> {
-  const resposta = await fetch('/api/sala/ping', {
+  const resposta = await buscar('/api/sala/ping', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clienteId })
@@ -69,7 +82,7 @@ export async function salaPing(clienteId: string): Promise<{
 }
 
 export async function salaSair(clienteId: string): Promise<void> {
-  await fetch('/api/sala/sair', {
+  await buscar('/api/sala/sair', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clienteId })
@@ -81,7 +94,7 @@ export async function salaDesafiar(
   paraId: string,
   permitirEspectadores = false
 ): Promise<DesafioSala> {
-  const resposta = await fetch('/api/sala/desafiar', {
+  const resposta = await buscar('/api/sala/desafiar', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ deId, paraId, permitirEspectadores })
@@ -96,7 +109,7 @@ export async function salaResponder(
   aceitar: boolean,
   permitirEspectadores = false
 ): Promise<{ recusado?: boolean; partida?: PartidaOnlineEstado }> {
-  const resposta = await fetch('/api/sala/responder', {
+  const resposta = await buscar('/api/sala/responder', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clienteId, desafioId, aceitar, permitirEspectadores })
@@ -106,7 +119,7 @@ export async function salaResponder(
 
 export async function salaObterPartida(id: string, clienteId?: string): Promise<PartidaOnlineEstado> {
   const headers: Record<string, string> = clienteId ? { 'x-cliente-sala': clienteId } : {};
-  const resposta = await fetch(`/api/sala/partida/${id}`, { headers });
+  const resposta = await buscar(`/api/sala/partida/${id}`, { headers });
   const dados = await interpretar<{ partida: PartidaOnlineEstado }>(resposta);
   return dados.partida;
 }
@@ -118,7 +131,7 @@ export async function salaJogar(
   para: string,
   promocao?: string
 ): Promise<PartidaOnlineEstado> {
-  const resposta = await fetch(`/api/sala/partida/${partidaId}/jogada`, {
+  const resposta = await buscar(`/api/sala/partida/${partidaId}/jogada`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clienteId, de, para, promocao })
@@ -132,7 +145,7 @@ export async function salaEnviarChat(
   clienteId: string,
   texto: string
 ): Promise<PartidaOnlineEstado> {
-  const resposta = await fetch(`/api/sala/partida/${partidaId}/chat`, {
+  const resposta = await buscar(`/api/sala/partida/${partidaId}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clienteId, texto })
@@ -142,7 +155,7 @@ export async function salaEnviarChat(
 }
 
 export async function salaAbandonar(partidaId: string, clienteId: string): Promise<PartidaOnlineEstado> {
-  const resposta = await fetch(`/api/sala/partida/${partidaId}/abandonar`, {
+  const resposta = await buscar(`/api/sala/partida/${partidaId}/abandonar`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clienteId })
@@ -152,13 +165,13 @@ export async function salaAbandonar(partidaId: string, clienteId: string): Promi
 }
 
 export async function salaListarPartidasPublicas(): Promise<PartidaPublicaResumo[]> {
-  const resposta = await fetch('/api/sala/partidas-publicas');
+  const resposta = await buscar('/api/sala/partidas-publicas');
   const dados = await interpretar<{ partidas: PartidaPublicaResumo[] }>(resposta);
   return dados.partidas;
 }
 
 export async function listarMotores(): Promise<MotorPublico[]> {
-  const resposta = await fetch('/api/jogo/motores');
+  const resposta = await buscar('/api/jogo/motores');
   const dados = await interpretar<{ motores: MotorPublico[] }>(resposta);
   return dados.motores;
 }
@@ -194,7 +207,7 @@ export interface RespostaJogadaModelo {
 }
 
 export async function solicitarJogadaModelo(pedido: PedidoJogadaModelo, sinal: AbortSignal): Promise<RespostaJogadaModelo> {
-  const resposta = await fetch('/api/jogo/modelo/jogada', {
+  const resposta = await buscar('/api/jogo/modelo/jogada', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ assistencia: 'regio', ...pedido }),
@@ -218,7 +231,7 @@ export async function solicitarJogadaMotor(
   opts: { motor?: 'stockfish' | 'lc0'; tempoDisponivelMs?: number; idPartida?: string; idPosicao?: string },
   sinal: AbortSignal
 ): Promise<RespostaJogadaMotor> {
-  const resposta = await fetch('/api/motor/jogada', {
+  const resposta = await buscar('/api/motor/jogada', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -248,7 +261,7 @@ export async function solicitarJogadaLc0(
 }
 
 export async function consultarEstadoMotor(): Promise<EstadoMotorPublico> {
-  const resposta = await fetch('/api/motor/estado');
+  const resposta = await buscar('/api/motor/estado');
   const dados = await interpretar<{ motor: EstadoMotorPublico }>(resposta);
   return dados.motor;
 }
@@ -264,7 +277,7 @@ export async function analisarComMotor(
   melhorJogada: string;
   linhas: LinhaAnalisePublica[];
 }> {
-  const resposta = await fetch('/api/motor/analisar', {
+  const resposta = await buscar('/api/motor/analisar', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ fen, tempoMs, multiPv })
@@ -273,7 +286,7 @@ export async function analisarComMotor(
 }
 
 export async function listarCasosBenchessmark(): Promise<CasoBenchessmark[]> {
-  const resposta = await fetch('/api/benchessmark/casos', { headers: cabecalhosAdmin() });
+  const resposta = await buscar('/api/benchessmark/casos', { headers: cabecalhosAdmin() });
   const dados = await interpretar<{ casos: CasoBenchessmark[] }>(resposta);
   return dados.casos;
 }
@@ -282,7 +295,7 @@ export async function executarItemBenchessmark(
   pedido: { modeloPublicoId: string; casoId: string; modo: ModoAssistenciaModelo },
   sinal: AbortSignal
 ): Promise<ResultadoItemBenchessmark> {
-  const resposta = await fetch('/api/benchessmark/executar-item', {
+  const resposta = await buscar('/api/benchessmark/executar-item', {
     method: 'POST',
     headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(pedido),
@@ -293,7 +306,7 @@ export async function executarItemBenchessmark(
 }
 
 export async function listarProvedores(): Promise<ProvedorAdministrativo[]> {
-  const resposta = await fetch('/api/administracao/provedores', { headers: cabecalhosAdmin() });
+  const resposta = await buscar('/api/administracao/provedores', { headers: cabecalhosAdmin() });
   const dados = await interpretar<{ provedores: ProvedorAdministrativo[] }>(resposta);
   return dados.provedores;
 }
@@ -301,7 +314,7 @@ export async function listarProvedores(): Promise<ProvedorAdministrativo[]> {
 export async function salvarProvedor(
   provedor: Partial<ProvedorEditavel> & { id?: string; chave?: string }
 ): Promise<ProvedorAdministrativo> {
-  const resposta = await fetch(provedor.id ? `/api/administracao/provedores/${provedor.id}` : '/api/administracao/provedores', {
+  const resposta = await buscar(provedor.id ? `/api/administracao/provedores/${provedor.id}` : '/api/administracao/provedores', {
     method: provedor.id ? 'PATCH' : 'POST',
     headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(provedor)
@@ -311,7 +324,7 @@ export async function salvarProvedor(
 }
 
 export async function descobrirModelos(id: string): Promise<ProvedorAdministrativo> {
-  const resposta = await fetch(`/api/administracao/provedores/${id}/descobrir`, {
+  const resposta = await buscar(`/api/administracao/provedores/${id}/descobrir`, {
     method: 'POST',
     headers: cabecalhosAdmin()
   });
@@ -320,7 +333,7 @@ export async function descobrirModelos(id: string): Promise<ProvedorAdministrati
 }
 
 export async function testarProvedor(id: string): Promise<{ mensagem: string }> {
-  const resposta = await fetch(`/api/administracao/provedores/${id}/testar`, {
+  const resposta = await buscar(`/api/administracao/provedores/${id}/testar`, {
     method: 'POST',
     headers: cabecalhosAdmin()
   });
@@ -328,7 +341,7 @@ export async function testarProvedor(id: string): Promise<{ mensagem: string }> 
 }
 
 export async function removerProvedor(id: string): Promise<void> {
-  const resposta = await fetch(`/api/administracao/provedores/${id}`, {
+  const resposta = await buscar(`/api/administracao/provedores/${id}`, {
     method: 'DELETE',
     headers: cabecalhosAdmin()
   });
@@ -339,13 +352,13 @@ export async function removerProvedor(id: string): Promise<void> {
 
 /** Pública: o que a interface precisa para decidir o cartão do Início e o portão de /conectar. */
 export async function obterEstadoConfiguracao(): Promise<EstadoConfiguracao> {
-  const resposta = await fetch('/api/configuracao/estado');
+  const resposta = await buscar('/api/configuracao/estado');
   return interpretar<EstadoConfiguracao>(resposta);
 }
 
 /** Conecta colando a chave. A chave vai só no corpo deste POST; a resposta traz o provedor mascarado. */
 export async function conectarChave(tipo: TipoProvedor, chave: string, baseUrl?: string): Promise<ResultadoConexao> {
-  const resposta = await fetch('/api/administracao/conectar', {
+  const resposta = await buscar('/api/administracao/conectar', {
     method: 'POST',
     headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(baseUrl ? { tipo, chave, baseUrl } : { tipo, chave })
@@ -355,7 +368,7 @@ export async function conectarChave(tipo: TipoProvedor, chave: string, baseUrl?:
 
 /** Volta da OpenRouter: o servidor troca o código pela chave e a grava; o navegador nunca vê a chave. */
 export async function trocarCodigoOpenRouter(code: string, codeVerifier: string): Promise<ResultadoConexao> {
-  const resposta = await fetch('/api/administracao/openrouter/trocar', {
+  const resposta = await buscar('/api/administracao/openrouter/trocar', {
     method: 'POST',
     headers: cabecalhosAdmin({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ code, codeVerifier })
@@ -365,7 +378,7 @@ export async function trocarCodigoOpenRouter(code: string, codeVerifier: string)
 
 /** Apaga a chave e desativa o provedor; a lista de modelos fica para uma reconexão. */
 export async function desconectarChave(idProvedor: string): Promise<ProvedorAdministrativo> {
-  const resposta = await fetch(`/api/administracao/provedores/${encodeURIComponent(idProvedor)}/chave`, {
+  const resposta = await buscar(`/api/administracao/provedores/${encodeURIComponent(idProvedor)}/chave`, {
     method: 'DELETE',
     headers: cabecalhosAdmin()
   });

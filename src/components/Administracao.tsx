@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { descobrirModelos, listarProvedores, removerProvedor, salvarProvedor, testarProvedor } from '../lib/api';
-import { adminAutenticado, autenticarAdmin, sairAdmin } from '../lib/adminAuth';
+import { adminAutenticado, mensagemDoToken, sairAdmin, validarTokenAdmin } from '../lib/adminAuth';
 import type { ModeloAdministrativo, ModoJogo, ProtocoloModelo, ProvedorAdministrativo, TipoAutenticacao, TipoProvedor } from '../types';
 import { Icone } from './Icone';
 
@@ -62,6 +62,7 @@ export function Administracao({ aoVoltar, aoAbrirLab, aoAbrirBenchessmark, aoAbr
   const [liberado, setLiberado] = useState(() => adminAutenticado());
   const [senha, setSenha] = useState('');
   const [erroSenha, setErroSenha] = useState('');
+  const [conferindoSenha, setConferindoSenha] = useState(false);
 
   const [provedores, setProvedores] = useState<ProvedorAdministrativo[]>([]);
   const [selecionado, setSelecionado] = useState<string | null>(null);
@@ -80,15 +81,24 @@ export function Administracao({ aoVoltar, aoAbrirLab, aoAbrirBenchessmark, aoAbr
     void carregar();
   }, [liberado]);
 
-  function entrar(e?: FormEvent) {
+  /** O token só é guardado depois que o servidor o aceita, como no Início e em /conectar. */
+  async function entrar(e?: FormEvent) {
     e?.preventDefault();
-    if (autenticarAdmin(senha)) {
-      setLiberado(true);
-      setSenha('');
-      setErroSenha('');
+    const valor = senha;
+    setSenha('');
+    if (!valor.trim()) {
+      setErroSenha('Digite a senha de administração.');
       return;
     }
-    setErroSenha('Senha incorreta.');
+    setConferindoSenha(true);
+    setErroSenha('');
+    const resultado = await validarTokenAdmin(valor);
+    setConferindoSenha(false);
+    if (resultado === 'aceito') {
+      setLiberado(true);
+      return;
+    }
+    setErroSenha(mensagemDoToken(resultado));
   }
 
   function sair() {
@@ -282,7 +292,7 @@ export function Administracao({ aoVoltar, aoAbrirLab, aoAbrirBenchessmark, aoAbr
           </div>
         </header>
         <section className="intro-administracao" style={{ justifyContent: 'center' }}>
-          <form className="modal-confirmacao" style={{ position: 'relative', margin: '40px auto' }} onSubmit={entrar}>
+          <form className="modal-confirmacao" style={{ position: 'relative', margin: '40px auto' }} onSubmit={(e) => void entrar(e)}>
             <span className="selo-modal">
               <Icone nome="escudo" tamanho={28} />
             </span>
@@ -310,8 +320,8 @@ export function Administracao({ aoVoltar, aoAbrirLab, aoAbrirBenchessmark, aoAbr
               <button type="button" className="botao-contorno" onClick={aoVoltar}>
                 Cancelar
               </button>
-              <button type="submit" className="botao-principal">
-                Entrar
+              <button type="submit" className="botao-principal" disabled={conferindoSenha}>
+                {conferindoSenha ? 'Conferindo…' : 'Entrar'}
               </button>
             </div>
           </form>
