@@ -46,11 +46,12 @@ Conecte a OpenRouter com uma chave válida e confirme que `GET https://openroute
 
 Resultado:
 
-### 9. Modelos de raciocínio e o teto de 1024 tokens de saída
+### 9. Modelos de raciocínio e o teto de tokens de saída
 
-Jogue alguns lances com cada modelo de raciocínio abaixo. O pedido limita a saída a 1024 tokens (2048 ou 4096 no StepFun, conforme o modelo; `limiteSaidaPara` em `server/providers.ts`) e os tokens de raciocínio podem contar nesse limite. Anote se a resposta é cortada: o lance volta vazio ou inválido e o Stockfish entra no lugar.
+Jogue alguns lances com cada modelo de raciocínio abaixo. O pedido limita a saída (`limiteSaidaPara` em `server/providers.ts`): 1024 tokens na maioria, 2048 ou 4096 no StepFun e 25000 em `gpt-6.2-sol` e `gpt-6.2-astra`, que vão com `reasoning_effort: low`. Os tokens de raciocínio podem contar nesse limite. Anote se a resposta é cortada: o lance volta vazio ou inválido e o Stockfish entra no lugar.
 
 - `gpt-6.2-sol`. Resultado:
+- `gpt-6.2-sol`, gasto de raciocínio: num lance, anote `usage.completion_tokens_details.reasoning_tokens` e `usage.completion_tokens` da resposta. A estimativa de custo desses modelos mostra só o teto ("até US$ X") porque esse número ainda não foi medido. Resultado (reasoning_tokens / completion_tokens): ______ / ______
 - `gemini-*` (qual modelo: ______). Resultado:
 - `MiniMax-M4`. Resultado:
 - `step-5` (confira o id exato na lista). Resultado:
@@ -63,11 +64,9 @@ Resultado do callback em `127.0.0.1`:
 
 Resultado do link `localhost` (só se o anterior falhar):
 
-### 11. `claude-haiku-4-5-20251001` antes de publicar
+### 11. Sugeridos da Anthropic antes de publicar
 
-Confirme na página de descontinuações da Anthropic (`https://platform.claude.com/docs/en/about-claude/model-deprecations`) que `claude-haiku-4-5-20251001` ainda está ativo. Ele é um dos modelos sugeridos para a Anthropic.
-
-Em 2026-12-05 a página listava o modelo como Active, com a data de aposentadoria "Not sooner than October 15, 2026" (data já passada, mas sem aviso de descontinuação).
+Confirme na página de descontinuações da Anthropic (`https://platform.claude.com/docs/en/about-claude/model-deprecations`) que os sugeridos para a Anthropic (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-4-8`, `claude-sonnet-4-6`, em `server/conectar.ts`) continuam ativos. Em 2026-12-05 os quatro estavam Active. `claude-haiku-4-5-20251001` saiu da lista na Tarefa 9.
 
 Resultado (estado e data da sua conferência):
 

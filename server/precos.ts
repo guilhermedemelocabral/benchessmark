@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import type { FaixaUsd, ModeloAdministrativo, PrecoModelo, TipoProvedor } from '../src/types';
-import { type CandidatoModelo, type EntradaJogada, limiteSaidaPara, promptBase } from './providers';
+import { type CandidatoModelo, type EntradaJogada, limiteSaidaPara, promptBase, tetoIncluiRaciocinio } from './providers';
 import { fetchProtegido } from './security';
 import { pastaDados, type ProvedorInterno } from './store';
 
@@ -334,6 +334,8 @@ export function tokensDeEntrada(): { tipico: number; maximo: number } {
  * Estimativa em US$, não a fatura: a saída é sempre o teto do pedido (`limiteSaidaPara`) e a entrada é a medida em `tokensDeEntrada`.
  * - partida: 40 lances; típico = 1 chamada por lance com a entrada típica; pior = 3 chamadas por lance com a entrada máxima;
  * - caso do Benchessmark: entrada sem PGN, 1 chamada (típico) ou 3 (pior).
+ * Se o teto foi elevado porque o raciocínio conta nele (`tetoIncluiRaciocinio`), as faixas levam `soTeto`: o típico pelo teto
+ * seria um palpite inflado, e a interface mostra só o pior caso (Ruling R13).
  */
 export function estimarCustos(
   provedor: ProvedorInterno,
@@ -344,13 +346,14 @@ export function estimarCustos(
   const saida = limiteSaidaPara(provedor, modelo);
   const umaChamada = (tokensDeEntradaDaChamada: number): number =>
     (tokensDeEntradaDaChamada * preco.entradaUsdPorMilhao + saida * preco.saidaUsdPorMilhao) / 1e6;
+  const marca = tetoIncluiRaciocinio(provedor, modelo) ? { soTeto: true as const } : {};
   return {
-    partida: { tipico: LANCES_POR_PARTIDA * umaChamada(tipico), pior: LANCES_POR_PARTIDA * CHAMADAS_NO_PIOR_CASO * umaChamada(maximo) },
-    casoBenchessmark: { tipico: umaChamada(tipico), pior: CHAMADAS_NO_PIOR_CASO * umaChamada(tipico) }
+    partida: { tipico: LANCES_POR_PARTIDA * umaChamada(tipico), pior: LANCES_POR_PARTIDA * CHAMADAS_NO_PIOR_CASO * umaChamada(maximo), ...marca },
+    casoBenchessmark: { tipico: umaChamada(tipico), pior: CHAMADAS_NO_PIOR_CASO * umaChamada(tipico), ...marca }
   };
 }
 
-/** Custo de uma série de `partidas` partidas iguais. */
+/** Custo de uma série de `partidas` partidas iguais. Mantém o `soTeto`. */
 export function estimarSerie(partidas: number, partida: FaixaUsd): FaixaUsd {
-  return { tipico: partidas * partida.tipico, pior: partidas * partida.pior };
+  return { tipico: partidas * partida.tipico, pior: partidas * partida.pior, ...(partida.soTeto ? { soTeto: true as const } : {}) };
 }

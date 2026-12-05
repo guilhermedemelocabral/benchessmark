@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { limiteSaidaPara, montarPedidoGeracao } from '../server/providers';
+import { MODELOS_SUGERIDOS } from '../server/conectar';
+import { limiteSaidaPara, montarPedidoGeracao, tetoIncluiRaciocinio } from '../server/providers';
 import type { ProvedorInterno } from '../server/store';
 import type { ModeloAdministrativo, ProtocoloModelo, TipoProvedor } from '../src/types';
 
@@ -125,6 +126,27 @@ describe('parâmetros por família de modelo', () => {
       const m = modelo(id, protocolo);
       expect(limiteSaidaPara(provedor, m)).toBe(teto);
       expect(tetoDoCorpo(montarPedidoGeracao(provedor, m, 's', 'u', 1).corpo)).toBe(teto);
+    });
+  });
+
+  describe('tetoIncluiRaciocinio: teto elevado porque o raciocínio conta nele (Ruling R13)', () => {
+    it.each<[TipoProvedor, string, ProtocoloModelo, boolean]>([
+      ['openai', 'gpt-6.2-astra', 'openai-chat', true],
+      ['openai', 'gpt-6.2-sol', 'openai-chat', true],
+      ['openai', 'gpt-6-luna', 'openai-chat', false],
+      ['openai', 'gpt-6.1-terra', 'openai-chat', false],
+      ['anthropic', 'claude-opus-5-5', 'anthropic', false],
+      ['anthropic', 'claude-haiku-5-5', 'anthropic', false],
+      ['stepfun', 'step-3.7-flash', 'openai-chat', false],
+      ['openrouter', 'openai/gpt-6.2-sol', 'openai-chat', false]
+    ])('%s %s: $3', (tipo, id, protocolo, esperado) => {
+      expect(tetoIncluiRaciocinio(provedorDe(tipo), modelo(id, protocolo))).toBe(esperado);
+    });
+
+    it('o padrão da OpenAI (primeiro sugerido) não é marcado', () => {
+      const padrao = MODELOS_SUGERIDOS.openai?.[0];
+      expect(padrao).toBe('gpt-6-luna');
+      expect(tetoIncluiRaciocinio(provedorDe('openai'), modelo(padrao ?? '', 'openai-chat'))).toBe(false);
     });
   });
 });

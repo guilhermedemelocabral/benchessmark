@@ -290,6 +290,12 @@ const ESTIMATIVA = {
   casoBenchessmark: { tipico: 0.02, pior: 0.07 }
 };
 
+/** Modelo com teto elevado pelo raciocínio (Ruling R13): a interface mostra só o pior caso. */
+const ESTIMATIVA_SO_TETO = {
+  partida: { tipico: 1.03, pior: 122.4, soTeto: true as const },
+  casoBenchessmark: { tipico: 1.0, pior: 3.0, soTeto: true as const }
+};
+
 describe('custos na interface', () => {
   it('PrepararPartida mostra a faixa de custo de um modelo com estimativa', async () => {
     const modelos = [
@@ -306,6 +312,23 @@ describe('custos na interface', () => {
     expect(await screen.findByRole('option', { name: /GPT Régio.*~US\$ 0,12 a US\$ 0,80 por partida/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Modelo Sem Preço.*preço desconhecido/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Modelo Barato.*< US\$ 0,01 por partida/ })).toBeInTheDocument();
+  });
+
+  it('PrepararPartida mostra só o teto ("até") para modelo com teto elevado pelo raciocínio', async () => {
+    const modelos = [modeloPublico({ estimativa: ESTIMATIVA_SO_TETO })];
+    render(<PrepararPartida modo="modelo" modelos={modelos} aoVoltar={vi.fn()} aoIniciar={vi.fn()} aoAdministrar={vi.fn()} />);
+    expect(await screen.findByRole('option', { name: /GPT Régio — até US\$ 122,40 por partida$/ })).toBeInTheDocument();
+  });
+
+  it('Benchessmark mostra "até" quando algum modelo escolhido tem só o teto', async () => {
+    vi.mocked(listarCasosBenchessmark).mockResolvedValue(casosDeTeste(['mate-escolar', 'ruy-lopez']));
+    vi.mocked(listarModelosPublicos).mockResolvedValue([
+      modeloPublico({ estimativa: ESTIMATIVA }),
+      modeloPublico({ idPublico: 'm2', nome: 'GPT Teto', padrao: false, estimativa: ESTIMATIVA_SO_TETO })
+    ]);
+    render(<Benchessmark aoVoltar={vi.fn()} aoAdministrar={vi.fn()} />);
+    // 2 casos × (US$ 0,07 + US$ 3,00) no pior caso: só o total de cima.
+    expect(await screen.findByText('Custo estimado: até US$ 6,14')).toBeInTheDocument();
   });
 
   it('Benchessmark mostra o total estimado para N casos antes de rodar', async () => {

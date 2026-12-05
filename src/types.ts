@@ -187,8 +187,12 @@ export interface ControleTempo {
   incremento: number;
 }
 
-/** Faixa de custo em dólares: o caso típico e o pior caso. É estimativa; o valor real vem da fatura do provedor. */
-export type FaixaUsd = { tipico: number; pior: number };
+/**
+ * Faixa de custo em dólares: o caso típico e o pior caso. É estimativa; o valor real vem da fatura do provedor.
+ * `soTeto`: o teto de saída do modelo foi elevado porque o raciocínio conta nele, e o gasto típico não foi medido; a interface
+ * mostra só o pior caso ("até US$ X").
+ */
+export type FaixaUsd = { tipico: number; pior: number; soTeto?: true };
 
 export interface ModeloPublico {
   idPublico: string;

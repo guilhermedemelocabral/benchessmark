@@ -498,6 +498,26 @@ describe('preços e estimativas', () => {
       expect(e.casoBenchessmark.pior).toBeGreaterThan(e.casoBenchessmark.tipico);
     });
 
+    it('gpt-6.2-astra (teto elevado pelo raciocínio): marca soTeto e o pior continua sendo a conta pelo teto', () => {
+      const provedor = provedorDe('openai');
+      const m = modelo('gpt-6.2-astra');
+      const { tipico: tt, maximo: tm } = tokensDeEntrada();
+      const e = estimarCustos(provedor, m, preco);
+
+      expect(e.partida.soTeto).toBe(true);
+      expect(e.casoBenchessmark.soTeto).toBe(true);
+      const chamada = (tokens: number): number => (tokens * preco.entradaUsdPorMilhao + 25_000 * preco.saidaUsdPorMilhao) / 1e6;
+      expect(e.partida.pior).toBeCloseTo(40 * 3 * chamada(tm), 12);
+      expect(e.casoBenchessmark.pior).toBeCloseTo(3 * chamada(tt), 12);
+      expect(estimarSerie(5, e.partida).soTeto).toBe(true);
+    });
+
+    it.each(['gpt-6-luna', 'gpt-6.1-terra'])('%s (raciocínio desligado) não marca soTeto', id => {
+      const e = estimarCustos(provedorDe('openai'), modelo(id), preco);
+      expect('soTeto' in e.partida).toBe(false);
+      expect('soTeto' in e.casoBenchessmark).toBe(false);
+    });
+
     it('preço zero de entrada ainda estima só a saída', () => {
       const e = estimarCustos(provedorDe('openai'), modelo('m'), { entradaUsdPorMilhao: 0, saidaUsdPorMilhao: 10 });
 

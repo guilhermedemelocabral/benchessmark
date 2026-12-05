@@ -472,6 +472,11 @@ interface ParametrosDoModelo {
   temperatura: boolean;
   /** Teto de tokens de saída (`max_tokens` e equivalentes). */
   limiteSaida: number;
+  /**
+   * O teto foi elevado porque os tokens de raciocínio contam nele. O gasto real por lance não foi medido, então a estimativa de
+   * custo mostra só o teto (Ruling R13).
+   */
+  tetoIncluiRaciocinio: boolean;
   /** Campos a mais no corpo, já com o nome do protocolo. */
   extras: Record<string, unknown>;
 }
@@ -538,21 +543,27 @@ function stepRaciocinioAlto(provedor: ProvedorInterno, modelo: ModeloAdministrat
  */
 function parametrosDoModelo(provedor: ProvedorInterno, modelo: ModeloAdministrativo): ParametrosDoModelo {
   const chat = modelo.protocolo === 'openai-chat';
-  if (stepRaciocinioAlto(provedor, modelo)) return { temperatura: true, limiteSaida: 4096, extras: chat ? { reasoning_effort: 'high' } : {} };
-  if (provedor.tipo === 'stepfun') return { temperatura: true, limiteSaida: 2048, extras: {} };
+  const padrao: ParametrosDoModelo = { temperatura: true, limiteSaida: TETO_PADRAO, tetoIncluiRaciocinio: false, extras: {} };
+  if (stepRaciocinioAlto(provedor, modelo)) return { ...padrao, limiteSaida: 4096, extras: chat ? { reasoning_effort: 'high' } : {} };
+  if (provedor.tipo === 'stepfun') return { ...padrao, limiteSaida: 2048 };
   if (provedor.tipo === 'openai' && chat && OPENAI_GPT6.test(modelo.id)) {
-    if (OPENAI_GPT6_ACEITA_NONE.test(modelo.id)) return { temperatura: true, limiteSaida: TETO_PADRAO, extras: { reasoning_effort: 'none' } };
-    return { temperatura: false, limiteSaida: TETO_OPENAI_COM_RACIOCINIO, extras: { reasoning_effort: 'low' } };
+    if (OPENAI_GPT6_ACEITA_NONE.test(modelo.id)) return { ...padrao, extras: { reasoning_effort: 'none' } };
+    return { temperatura: false, limiteSaida: TETO_OPENAI_COM_RACIOCINIO, tetoIncluiRaciocinio: true, extras: { reasoning_effort: 'low' } };
   }
   if (provedor.tipo === 'anthropic' && modelo.protocolo === 'anthropic') {
-    return { temperatura: !ANTHROPIC_SEM_TEMPERATURA.test(modelo.id), limiteSaida: TETO_PADRAO, extras: raciocinioAnthropic(modelo.id) };
+    return { ...padrao, temperatura: !ANTHROPIC_SEM_TEMPERATURA.test(modelo.id), extras: raciocinioAnthropic(modelo.id) };
   }
-  return { temperatura: true, limiteSaida: TETO_PADRAO, extras: {} };
+  return padrao;
 }
 
 /** Teto de tokens de saída do pedido de geração (`max_tokens` e equivalentes). Também base da estimativa de custo (precos.ts). */
 export function limiteSaidaPara(provedor: ProvedorInterno, modelo: ModeloAdministrativo): number {
   return parametrosDoModelo(provedor, modelo).limiteSaida;
+}
+
+/** Se o teto de saída foi elevado porque o raciocínio conta nele; aí a estimativa de custo mostra só o teto (precos.ts). */
+export function tetoIncluiRaciocinio(provedor: ProvedorInterno, modelo: ModeloAdministrativo): boolean {
+  return parametrosDoModelo(provedor, modelo).tetoIncluiRaciocinio;
 }
 
 export function montarPedidoGeracao(

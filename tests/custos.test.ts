@@ -22,10 +22,22 @@ describe('formatarFaixaUsd', () => {
   });
 });
 
+describe('formatarFaixaUsd com soTeto (teto elevado pelo raciocínio, Ruling R13)', () => {
+  it('mostra só o teto: "até US$ X"', () => {
+    expect(formatarFaixaUsd({ tipico: 1.03, pior: 122.4, soTeto: true })).toBe('até US$ 122,40');
+    expect(formatarFaixaUsd({ tipico: 0.5, pior: 0.5, soTeto: true })).toBe('até US$ 0,50');
+  });
+});
+
 describe('multiplicarFaixa', () => {
   it('multiplica as duas pontas (a mesma conta de estimarSerie, no servidor)', () => {
     const serie = multiplicarFaixa(4, { tipico: 0.1, pior: 0.3 });
     expect(serie.tipico).toBeCloseTo(0.4, 10);
     expect(serie.pior).toBeCloseTo(1.2, 10);
+    expect('soTeto' in serie).toBe(false);
+  });
+
+  it('mantém o soTeto', () => {
+    expect(multiplicarFaixa(2, { tipico: 1, pior: 3, soTeto: true })).toEqual({ tipico: 2, pior: 6, soTeto: true });
   });
 });
