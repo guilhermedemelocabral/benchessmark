@@ -11,6 +11,7 @@ import { CASOS_BENCHESSMARK, executarCasoBenchessmark, localizarCaso } from './b
 import { encerrarLc0, obterMotorLc0, statusLc0, statusLc0Async } from './lc0';
 import { conectarComChave, desconectarProvedor } from './conectar';
 import { trocarCodigoOpenRouter } from './openrouter';
+import { atualizarPrecos, estimarCustos, precoDoModelo } from './precos';
 import { buscarModelos, escolherJogada } from './providers';
 import {
   abandonarPartida,
@@ -395,7 +396,23 @@ app.get('/api/jogo/motores',async(_req,res)=>{
     ]
   });
 });
-app.get('/api/jogo/modelos',(_req,res)=>{const banco=lerBanco();const modelos=banco.provedores.flatMap(p=>{const configurado=p.autenticacao==='nenhuma'||Boolean(p.chave);if(!p.ativo||!configurado)return[];return p.modelos.filter(m=>m.liberado).map(m=>({idPublico:idPublico(p.id,m.id),provedor:p.nome,nome:m.nome,disponivel:m.disponivel,padrao:m.padrao}));});res.json({modelos});});
+app.get('/api/jogo/modelos',(_req,res)=>{
+  // Renova os preços em segundo plano (no máximo a cada 24 h, ver precos.ts): a lista sai já, com o que está em cache, e nunca falha por causa dos preços.
+  void atualizarPrecos();
+  const banco=lerBanco();
+  const modelos=banco.provedores.flatMap(p=>{
+    const configurado=p.autenticacao==='nenhuma'||Boolean(p.chave);
+    if(!p.ativo||!configurado)return[];
+    return p.modelos.filter(m=>m.liberado).map(m=>{
+      const preco=precoDoModelo(p.tipo,m.id);
+      return{
+        idPublico:idPublico(p.id,m.id),provedor:p.nome,nome:m.nome,disponivel:m.disponivel,padrao:m.padrao,
+        ...(preco?{preco:{entradaUsdPorMilhao:preco.entradaUsdPorMilhao,saidaUsdPorMilhao:preco.saidaUsdPorMilhao},estimativa:estimarCustos(p,m,preco)}:{})
+      };
+    });
+  });
+  res.json({modelos});
+});
 app.post('/api/jogo/modelo/jogada',async(req,res,next)=>{
   const cancelamento=controleDeCancelamento(req,res);
   try{
@@ -544,5 +561,7 @@ if(process.env.NODE_ENV!=='test'){
     // EADDRINUSE = outro processo na porta (não mascarar como sucesso)
     process.exit(1);
   });
+  // Preços dos modelos: baixa em segundo plano, sem segurar a porta; se a rede falhar, o preço fica desconhecido.
+  void atualizarPrecos();
 }
 export { app };

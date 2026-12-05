@@ -1,5 +1,6 @@
 import type { ModeloAdministrativo, PrecoModelo, ProvedorAdministrativo, TipoAutenticacao, TipoProvedor } from '../src/types';
 import { ErroHttp } from './limite';
+import { precoDoModelo } from './precos';
 import { buscarModelos, MENSAGEM_CHAVE_RECUSADA } from './providers';
 import { lerBanco, novoId, publico, salvarBanco, type ProvedorInterno } from './store';
 
@@ -327,11 +328,11 @@ export async function conectarComChave(
   // O id foi decidido antes do await. Se outra chamada do mesmo tipo gravou nesse intervalo (duplo envio), reaproveita o registro dela.
   const banco = lerBanco();
   const indice = banco.provedores.findIndex(p => p.tipo === candidato.tipo);
-  // Primeira conexão (nenhum modelo liberado): libera os sugeridos. Sem o 3º argumento (preço): o catálogo de preços entra depois e é ligado aqui.
+  // Primeira conexão (nenhum modelo liberado): libera os sugeridos; sem nenhum sugerido na lista, os 3 mais baratos entre os de preço conhecido.
   const registro: ProvedorInterno = {
     ...candidato,
     id: indice >= 0 ? banco.provedores[indice].id : candidato.id,
-    modelos: liberarSugeridos(candidato.tipo, modelos)
+    modelos: liberarSugeridos(candidato.tipo, modelos, precoDoModelo)
   };
   if (indice >= 0) banco.provedores[indice] = registro;
   else banco.provedores.push(registro);

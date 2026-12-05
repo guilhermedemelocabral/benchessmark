@@ -10,7 +10,9 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { encerrarLc0, statusLc0 } from '../server/lc0';
 import { type LadoBench, rodarBenchmark } from '../server/benchmark';
-import type { NivelClassico } from '../src/types';
+import { atualizarPrecos, estimarCustos, estimarSerie, precoDoModelo } from '../server/precos';
+import { idPublico, lerBanco } from '../server/store';
+import type { FaixaUsd, NivelClassico } from '../src/types';
 
 function arg(nome: string, def?: string): string | undefined {
   const i = process.argv.indexOf(nome);
@@ -44,6 +46,7 @@ Opções:
 Notas:
   - Stockfish WASM não roda neste headless; use o benchmark assistido na UI ou Leela/modelo/aleatório.
   - Modelos precisam estar liberados na administração com chave configurada.
+  - Com lado modelo, mostra antes de rodar o custo estimado da série (estimativa; a fatura do provedor é que vale).
   - Lc0 usa a GPU local (motores/).
 `);
 }
@@ -56,6 +59,34 @@ function montar(tipo: string, nomeBase: string, modeloId?: string, nivel?: Nivel
     return { tipo: 'modelo', nome: `Modelo:${modeloId.slice(0, 8)}`, modeloPublicoId: modeloId, estilo: 'equilibrado' };
   }
   throw new Error(`Tipo inválido: ${tipo}`);
+}
+
+function encontrarModelo(modeloPublicoId: string) {
+  for (const provedor of lerBanco().provedores) {
+    const modelo = provedor.modelos.find((item) => item.liberado && idPublico(provedor.id, item.id) === modeloPublicoId);
+    if (modelo && provedor.ativo) return { provedor, modelo };
+  }
+  return null;
+}
+
+function dolares(valor: number): string {
+  return valor.toFixed(valor < 1 ? 3 : 2);
+}
+
+/** `~US$ X a US$ Y` somando os lados modelo, `preço desconhecido` se algum não tiver preço, ou `null` se nenhum lado é modelo. */
+async function custoEstimadoDaSerie(lados: LadoBench[], partidas: number): Promise<string | null> {
+  const modelos = lados.filter((lado) => lado.tipo === 'modelo');
+  if (!modelos.length) return null;
+  await atualizarPrecos();
+  let total: FaixaUsd = { tipico: 0, pior: 0 };
+  for (const lado of modelos) {
+    const achado = lado.modeloPublicoId ? encontrarModelo(lado.modeloPublicoId) : null;
+    const preco = achado ? precoDoModelo(achado.provedor.tipo, achado.modelo.id) : null;
+    if (!achado || !preco) return 'preço desconhecido';
+    const serie = estimarSerie(partidas, estimarCustos(achado.provedor, achado.modelo, preco).partida);
+    total = { tipico: total.tipico + serie.tipico, pior: total.pior + serie.pior };
+  }
+  return `~US$ ${dolares(total.tipico)} a US$ ${dolares(total.pior)}`;
 }
 
 async function main() {
@@ -87,6 +118,8 @@ async function main() {
   const b = montar(tipoB, 'B', modeloB, nivel);
 
   console.log(`Benchmark: ${a.nome} × ${b.nome} | ${partidas} partidas | limite ${limite}`);
+  const custo = await custoEstimadoDaSerie([a, b], partidas);
+  if (custo) console.log(`Custo estimado da série: ${custo}`);
   const rel = await rodarBenchmark({
     brancas: a,
     pretas: b,

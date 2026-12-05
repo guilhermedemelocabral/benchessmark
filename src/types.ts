@@ -187,12 +187,19 @@ export interface ControleTempo {
   incremento: number;
 }
 
+/** Faixa de custo em dólares: o caso típico e o pior caso. É estimativa; o valor real vem da fatura do provedor. */
+export type FaixaUsd = { tipico: number; pior: number };
+
 export interface ModeloPublico {
   idPublico: string;
   provedor: string;
   nome: string;
   disponivel: boolean;
   padrao: boolean;
+  /** Preço por milhão de tokens, quando os catálogos públicos o informam. */
+  preco?: Omit<PrecoModelo, 'contexto'>;
+  /** Estimativa de custo de uma partida e de um caso do Benchessmark, quando o preço é conhecido. */
+  estimativa?: { partida: FaixaUsd; casoBenchessmark: FaixaUsd };
 }
 
 export interface ConfiguracaoJogo {

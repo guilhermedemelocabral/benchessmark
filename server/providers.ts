@@ -45,7 +45,7 @@ export interface ResultadoEscolhaJogada {
   nomeMotor?: string;
 }
 
-interface EntradaJogada {
+export interface EntradaJogada {
   fen: string;
   pgn: string;
   cor: 'w' | 'b';
@@ -411,7 +411,7 @@ function formatarAvaliacao(candidato: CandidatoModelo): string {
   return 'sem nota';
 }
 
-function promptBase(entrada: EntradaJogada & { candidatos: CandidatoModelo[]; tabuleiro: string }, correcao?: string): { sistema: string; usuario: string } {
+export function promptBase(entrada: EntradaJogada & { candidatos: CandidatoModelo[]; tabuleiro: string }, correcao?: string): { sistema: string; usuario: string } {
   const orientacao = entrada.assistencia === 'puro'
     ? 'Você recebeu todas as jogadas legais. Avalie a posição por conta própria.'
     : entrada.assistencia === 'orientado'
@@ -469,6 +469,17 @@ export interface PedidoGeracaoModelo {
   corpo: Record<string, unknown>;
 }
 
+/** Modelos do StepFun que raciocinam no esforço alto: pedem `reasoning_effort` e um teto de saída maior. */
+function stepRaciocinioAlto(provedor: ProvedorInterno, modelo: ModeloAdministrativo): boolean {
+  return provedor.tipo === 'stepfun' && (/^step-3\.7/i.test(modelo.id) || /^step-3\.5-flash-2603/i.test(modelo.id));
+}
+
+/** Teto de tokens de saída do pedido de geração (`max_tokens` e equivalentes). Também base da estimativa de custo (precos.ts). */
+export function limiteSaidaPara(provedor: ProvedorInterno, modelo: ModeloAdministrativo): number {
+  if (stepRaciocinioAlto(provedor, modelo)) return 4096;
+  return provedor.tipo === 'stepfun' ? 2048 : 1024;
+}
+
 export function montarPedidoGeracao(
   provedor: ProvedorInterno,
   modelo: ModeloAdministrativo,
@@ -478,8 +489,7 @@ export function montarPedidoGeracao(
 ): PedidoGeracaoModelo {
   const h = cabecalhos(provedor);
   const temperatura = tentativa === 1 ? 0.05 : 0;
-  const stepRaciocinioAlto = provedor.tipo === 'stepfun' && (/^step-3\.7/i.test(modelo.id) || /^step-3\.5-flash-2603/i.test(modelo.id));
-  const limiteSaida = stepRaciocinioAlto ? 4096 : provedor.tipo === 'stepfun' ? 2048 : 1024;
+  const limiteSaida = limiteSaidaPara(provedor, modelo);
   let corpo: Record<string, unknown>;
 
   if (modelo.protocolo === 'openai-chat') {
@@ -491,7 +501,7 @@ export function montarPedidoGeracao(
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }]
     };
-    if (stepRaciocinioAlto) corpo.reasoning_effort = 'high';
+    if (stepRaciocinioAlto(provedor, modelo)) corpo.reasoning_effort = 'high';
     if (provedor.tipo === 'openai') ajustarCorpoOpenAI(corpo, modelo.id);
   } else if (modelo.protocolo === 'openai-responses') {
     corpo = {
