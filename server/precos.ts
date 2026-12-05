@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import type { FaixaUsd, ModeloAdministrativo, PrecoModelo, TipoProvedor } from '../src/types';
@@ -25,6 +25,12 @@ const MAXIMO_BYTES_MODELS_DEV = 16 * 1024 * 1024;
 const MAXIMO_BYTES_OPENROUTER = 4 * 1024 * 1024;
 const TEMPO_LIMITE_DOWNLOAD_MS = 30_000;
 const VALIDADE_MS = 24 * 3_600_000;
+/**
+ * Depois de uma falha, o catálogo que falhou não é tentado de novo por este tempo. A rota que dispara a atualização é pública e
+ * sem limite por IP: sem essa espera, cada visita durante uma falha rápida (DNS, 500, corpo irreconhecível) viraria um novo download
+ * de até 6,8 MB e mais linhas no log.
+ */
+const ESPERA_APOS_FALHA_MS = 10 * 60_000;
 
 type Fonte = 'modelsdev' | 'openrouter';
 
@@ -127,37 +133,66 @@ function arquivoDoCache(): string {
   return resolve(pastaDados(), 'precos.json');
 }
 
-/** O cache lido fica em memória enquanto o arquivo (caminho, data e tamanho) não mudar; a pasta de dados pode trocar nos testes. */
-let memoria: { arquivo: string; assinatura: string; cache: CachePrecos } | null = null;
+/**
+ * O cache em memória vale enquanto o arquivo no disco continuar igual ao que havia quando ele foi guardado (`assinatura`: data e
+ * tamanho, ou `null` se não havia arquivo). Quando a gravação falha, o catálogo baixado fica aqui mesmo assim, ao lado do arquivo
+ * que estava no disco (ou da falta dele). A pasta de dados pode trocar nos testes, por isso o caminho também entra na conta.
+ */
+let memoria: { arquivo: string; assinatura: string | null; cache: CachePrecos } | null = null;
 
-function assinaturaDo(arquivo: string): string {
-  const estado = statSync(arquivo);
-  return `${estado.mtimeMs}:${estado.size}`;
+function assinaturaDo(arquivo: string): string | null {
+  try {
+    const estado = statSync(arquivo);
+    return `${estado.mtimeMs}:${estado.size}`;
+  } catch {
+    return null;
+  }
 }
 
 function lerCache(): CachePrecos | null {
   const arquivo = arquivoDoCache();
+  const assinatura = assinaturaDo(arquivo);
+  if (memoria?.arquivo === arquivo && memoria.assinatura === assinatura) return memoria.cache;
+  if (assinatura === null) return null;
   try {
-    const assinatura = assinaturaDo(arquivo);
-    if (memoria?.arquivo === arquivo && memoria.assinatura === assinatura) return memoria.cache;
     const lido = cacheSchema.safeParse(JSON.parse(readFileSync(arquivo, 'utf8')));
     if (!lido.success) return null;
     memoria = { arquivo, assinatura, cache: lido.data };
     return lido.data;
   } catch {
-    // Sem arquivo ou ilegível: vale como sem cache (a próxima atualização o refaz).
+    // Ilegível: vale como sem cache (a próxima atualização o refaz).
     return null;
   }
 }
 
+/** Grava o cache no disco e o guarda em memória. Se o disco não aceitar a gravação, o catálogo baixado continua valendo em memória. */
 function gravarCache(cache: CachePrecos): void {
   const arquivo = arquivoDoCache();
-  mkdirSync(dirname(arquivo), { recursive: true });
-  // Grava num arquivo ao lado e troca de nome: quem lê nunca vê o arquivo pela metade.
   const temporario = `${arquivo}.${process.pid}.tmp`;
-  writeFileSync(temporario, JSON.stringify(cache));
-  renameSync(temporario, arquivo);
+  try {
+    mkdirSync(dirname(arquivo), { recursive: true });
+    // Grava num arquivo ao lado e troca de nome: quem lê nunca vê o arquivo pela metade.
+    writeFileSync(temporario, JSON.stringify(cache));
+    renameSync(temporario, arquivo);
+  } catch (erro) {
+    try { rmSync(temporario, { force: true }); } catch { /* sem o que limpar */ }
+    console.error(`[precos] Não foi possível guardar os preços em disco; valem só até o servidor reiniciar: ${motivo(erro)}`);
+  }
   memoria = { arquivo, assinatura: assinaturaDo(arquivo), cache };
+}
+
+/** Quando cada catálogo falhou pela última vez, por pasta de dados (trocar a pasta zera a espera). */
+let falhas: { pasta: string; em: Partial<Record<Fonte, number>> } = { pasta: '', em: {} };
+
+function falhasDaPasta(): Partial<Record<Fonte, number>> {
+  const pasta = pastaDados();
+  if (falhas.pasta !== pasta) falhas = { pasta, em: {} };
+  return falhas.em;
+}
+
+/** Ainda dentro da espera depois da última falha. Relógio que andou para trás não conta como espera (senão prenderia a fonte). */
+function esperandoAposFalha(falhouEm: number | undefined, agora: number): boolean {
+  return falhouEm !== undefined && agora >= falhouEm && agora - falhouEm < ESPERA_APOS_FALHA_MS;
 }
 
 function vencida(fonte: FonteCache | undefined, agora: number): boolean {
@@ -169,20 +204,33 @@ function motivo(erro: unknown): string {
   return erro instanceof Error ? erro.message : 'falha desconhecida';
 }
 
-async function baixar(
+interface ContextoDeAtualizacao {
+  buscar: typeof fetchProtegido;
+  agora: number;
+  atual: CachePrecos | null;
+  falhas: Partial<Record<Fonte, number>>;
+}
+
+/** Baixa um catálogo se o cache dele venceu e ele não está na espera de uma falha recente; `undefined` se não baixou ou se falhou. */
+async function renovar(
+  fonte: Fonte,
   nome: string,
-  buscar: typeof fetchProtegido,
+  contexto: ContextoDeAtualizacao,
   endereco: string,
   maximoBytes: number,
-  ler: (dados: unknown) => Catalogo,
-  agora: number
+  ler: (dados: unknown) => Catalogo
 ): Promise<FonteCache | undefined> {
+  const { buscar, agora, atual, falhas: falhouEm } = contexto;
+  if (!vencida(atual?.[fonte], agora) || esperandoAposFalha(falhouEm[fonte], agora)) return undefined;
   try {
     // Só endereços públicos fixos: nada aqui vem do usuário.
     const resposta = await buscar(endereco, { timeoutMs: TEMPO_LIMITE_DOWNLOAD_MS, tipo: 'personalizado', maximoBytes, headers: { Accept: 'application/json' } });
     if (resposta.status < 200 || resposta.status >= 300) throw new Error(`o catálogo respondeu com o código ${resposta.status}`);
-    return { atualizadoEm: agora, catalogo: ler(resposta.dados) };
+    const nova = { atualizadoEm: agora, catalogo: ler(resposta.dados) };
+    delete falhouEm[fonte];
+    return nova;
   } catch (erro) {
+    falhouEm[fonte] = agora;
     console.error(`[precos] Não foi possível atualizar os preços (${nome}): ${motivo(erro)}`);
     return undefined;
   }
@@ -195,18 +243,17 @@ export interface DependenciasPrecos {
 
 async function executarAtualizacao(deps: DependenciasPrecos): Promise<void> {
   try {
-    const buscar = deps.fetch ?? fetchProtegido;
-    const agora = (deps.agora ?? Date.now)();
     const atual = lerCache();
+    const contexto: ContextoDeAtualizacao = { buscar: deps.fetch ?? fetchProtegido, agora: (deps.agora ?? Date.now)(), atual, falhas: falhasDaPasta() };
     const [modelsdev, openrouter] = await Promise.all([
-      vencida(atual?.modelsdev, agora) ? baixar('models.dev', buscar, URL_MODELS_DEV, MAXIMO_BYTES_MODELS_DEV, lerModelsDev, agora) : undefined,
-      vencida(atual?.openrouter, agora) ? baixar('OpenRouter', buscar, URL_OPENROUTER, MAXIMO_BYTES_OPENROUTER, lerOpenRouter, agora) : undefined
+      renovar('modelsdev', 'models.dev', contexto, URL_MODELS_DEV, MAXIMO_BYTES_MODELS_DEV, lerModelsDev),
+      renovar('openrouter', 'OpenRouter', contexto, URL_OPENROUTER, MAXIMO_BYTES_OPENROUTER, lerOpenRouter)
     ]);
-    // Nada novo (tudo fresco ou tudo falhou): o arquivo fica como está, e o que falhou é tentado de novo na próxima chamada.
+    // Nada novo (tudo fresco, em espera ou falhou): o arquivo fica como está.
     if (!modelsdev && !openrouter) return;
     gravarCache({ versao: 1, modelsdev: modelsdev ?? atual?.modelsdev, openrouter: openrouter ?? atual?.openrouter });
   } catch (erro) {
-    console.error(`[precos] Não foi possível guardar os preços: ${motivo(erro)}`);
+    console.error(`[precos] Não foi possível atualizar os preços: ${motivo(erro)}`);
   }
 }
 

@@ -22,6 +22,7 @@ vi.mock('../server/precos', async importOriginal => {
 const URL_MODELS_DEV = 'https://models.dev/api.json';
 const URL_OPENROUTER = 'https://openrouter.ai/api/v1/models';
 const HORA_MS = 3_600_000;
+const DEZ_MINUTOS_MS = 10 * 60_000;
 const T0 = Date.UTC(2026, 11, 5, 12, 0, 0);
 const SEM_REDE = new Error('Não foi possível acessar o provedor.');
 
@@ -303,6 +304,126 @@ describe('preços e estimativas', () => {
       await expect(atualizarPrecos({ fetch: rede().fetch, agora: () => T0 })).resolves.toBeUndefined();
 
       expect(precoDoModelo('openai', 'gpt-6.2-astra')?.saidaUsdPorMilhao).toBe(40);
+    });
+
+    describe('espera depois de uma falha (a rota é pública e chama a atualização a cada visita)', () => {
+      it('falhou, e uma segunda chamada em menos de 10 minutos não chama a rede nem repete o aviso no log', async () => {
+        await atualizarPrecos({ fetch: rede(SEM_REDE, SEM_REDE).fetch, agora: () => T0 });
+        const avisos = consoleErro.mock.calls.length;
+        expect(avisos).toBeGreaterThan(0);
+
+        const r = rede(); // a rede voltou, mas ainda é cedo para tentar de novo
+        await atualizarPrecos({ fetch: r.fetch, agora: () => T0 + DEZ_MINUTOS_MS - 1 });
+
+        expect(r.chamadas).toHaveLength(0);
+        expect(consoleErro.mock.calls).toHaveLength(avisos);
+        expect(precoDoModelo('openai', 'gpt-6.2-astra')).toBeNull();
+      });
+
+      it('passados 10 minutos chama a rede de novo, e dando certo a espera acaba', async () => {
+        await atualizarPrecos({ fetch: rede(SEM_REDE, SEM_REDE).fetch, agora: () => T0 });
+
+        const r = rede();
+        await atualizarPrecos({ fetch: r.fetch, agora: () => T0 + DEZ_MINUTOS_MS });
+
+        expect(r.chamadas).toHaveLength(2);
+        expect(precoDoModelo('openai', 'gpt-6.2-astra')?.saidaUsdPorMilhao).toBe(40);
+        expect(precoDoModelo('openrouter', 'openai/gpt-6.2-astra')?.saidaUsdPorMilhao).toBe(40);
+      });
+
+      it.each([
+        ['rede fora do ar', SEM_REDE],
+        ['código 500', { status: 500, dados: { erro: 'falhou' } }],
+        ['200 com corpo que não é catálogo', { status: 200, dados: { texto: '<html>fora do ar</html>' } }]
+      ])('%s também conta como falha', async (_nome, falha) => {
+        const ruim = (async () => { if (falha instanceof Error) throw falha; return falha; }) as unknown as typeof fetchProtegido;
+        await atualizarPrecos({ fetch: ruim, agora: () => T0 });
+
+        const r = rede();
+        await atualizarPrecos({ fetch: r.fetch, agora: () => T0 + 60_000 });
+
+        expect(r.chamadas).toHaveLength(0);
+      });
+
+      it('a espera é de cada catálogo: um que deu certo não libera o que falhou', async () => {
+        // T0: os dois falham. T0 + 11 min: o models.dev volta e a OpenRouter falha de novo (nova espera a partir daqui).
+        await atualizarPrecos({ fetch: rede(SEM_REDE, SEM_REDE).fetch, agora: () => T0 });
+        const meio = T0 + 11 * 60_000;
+        await atualizarPrecos({ fetch: rede(undefined, SEM_REDE).fetch, agora: () => meio });
+
+        // 1 min depois: o models.dev está fresco e a OpenRouter ainda espera.
+        const cedo = rede();
+        await atualizarPrecos({ fetch: cedo.fetch, agora: () => meio + 60_000 });
+        expect(cedo.chamadas).toHaveLength(0);
+
+        // 10 min depois da 2ª falha: só a OpenRouter é tentada.
+        const tarde = rede();
+        await atualizarPrecos({ fetch: tarde.fetch, agora: () => meio + DEZ_MINUTOS_MS });
+        expect(tarde.chamadas.map(c => c.endereco)).toEqual([URL_OPENROUTER]);
+      });
+
+      it('trocar a pasta de dados zera a espera', async () => {
+        await atualizarPrecos({ fetch: rede(SEM_REDE, SEM_REDE).fetch, agora: () => T0 });
+        const outraPasta = mkdtempSync(join(tmpdir(), 'precos-chess-outra-'));
+        try {
+          configurarPastaDados(outraPasta);
+
+          const r = rede();
+          await atualizarPrecos({ fetch: r.fetch, agora: () => T0 + 60_000 });
+
+          expect(r.chamadas).toHaveLength(2);
+        } finally {
+          configurarPastaDados(pasta);
+          rmSync(outraPasta, { recursive: true, force: true });
+        }
+      });
+
+      it('relógio que andou para trás não prende a espera', async () => {
+        await atualizarPrecos({ fetch: rede(SEM_REDE, SEM_REDE).fetch, agora: () => T0 });
+
+        const r = rede();
+        await atualizarPrecos({ fetch: r.fetch, agora: () => T0 - HORA_MS });
+
+        expect(r.chamadas).toHaveLength(2);
+      });
+    });
+
+    describe('pasta de dados que não aceita gravação', () => {
+      /** A "pasta de dados" é um arquivo comum: `mkdir` falha, então precos.json nunca chega ao disco. */
+      function pastaQueNaoGrava(): string {
+        const arquivo = join(pasta, 'isto-e-um-arquivo');
+        writeFileSync(arquivo, 'x', 'utf8');
+        configurarPastaDados(arquivo);
+        return arquivo;
+      }
+
+      it('o preço baixado continua valendo em memória e a próxima chamada em 24 h não baixa de novo', async () => {
+        pastaQueNaoGrava();
+        await expect(atualizarPrecos({ fetch: rede().fetch, agora: () => T0 })).resolves.toBeUndefined();
+
+        expect(precoDoModelo('openai', 'gpt-6.2-astra')?.saidaUsdPorMilhao).toBe(40);
+        expect(precoDoModelo('openrouter', 'openai/gpt-6.2-astra')?.saidaUsdPorMilhao).toBe(40);
+        expect(consoleErro).toHaveBeenCalledWith(expect.stringContaining('[precos]'));
+
+        const dentro = rede();
+        await atualizarPrecos({ fetch: dentro.fetch, agora: () => T0 + 24 * HORA_MS - 1 });
+        expect(dentro.chamadas).toHaveLength(0);
+        expect(precoDoModelo('openai', 'gpt-6.2-astra')?.saidaUsdPorMilhao).toBe(40);
+
+        // Vencida a validade de 24 h, volta a baixar como qualquer outro cache.
+        const fora = rede();
+        await atualizarPrecos({ fetch: fora.fetch, agora: () => T0 + 24 * HORA_MS });
+        expect(fora.chamadas).toHaveLength(2);
+      });
+
+      it('sem disco e sem rede, o que já estava em memória não se perde', async () => {
+        pastaQueNaoGrava();
+        await atualizarPrecos({ fetch: rede().fetch, agora: () => T0 });
+
+        await atualizarPrecos({ fetch: rede(SEM_REDE, SEM_REDE).fetch, agora: () => T0 + 25 * HORA_MS });
+
+        expect(precoDoModelo('anthropic', 'claude-haiku-4-5-20251001')?.saidaUsdPorMilhao).toBe(5);
+      });
     });
 
     it('duas chamadas ao mesmo tempo fazem uma só ida à rede', async () => {

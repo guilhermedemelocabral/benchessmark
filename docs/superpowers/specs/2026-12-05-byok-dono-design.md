@@ -122,7 +122,7 @@ Uma lista fechada de provedores, cada um com nome, endereço fixo, autenticaçã
   - se a rede falhar, usa o último arquivo; se não houver arquivo, devolve "preço desconhecido";
   - usa `fetchProtegido` com `maximoBytes` explícito: 16 MiB para o models.dev (6,8 MB hoje) e 4 MiB para a lista da OpenRouter (0,9 MB hoje). O padrão de 1 MiB quebraria (`security.ts:61`).
   - A descoberta de modelos do tipo `openrouter` também passa `maximoBytes` de 4 MiB.
-- Ligação tipo → chave do models.dev: `openai→openai`, `anthropic→anthropic`, `google→google`, `minimax-*→minimax`, `stepfun→stepfun-step-plan`, `opencode-zen→opencode`, `opencode-go→opencode-go`. Para `openrouter`, usar a lista da própria OpenRouter (converter USD por token para USD por 1M).
+- Ligação tipo → chave do models.dev: `openai→openai`, `anthropic→anthropic`, `google→google`, `minimax-*→minimax`, `stepfun→stepfun-ai-step-plan`, `opencode-zen→opencode`, `opencode-go→opencode-go`. Para `openrouter`, usar a lista da própria OpenRouter (converter USD por token para USD por 1M). Nota (conferida ao vivo em 2026-12-05, R10): a chave `stepfun-ai-step-plan` é a do endereço `api.stepfun.ai/step_plan/v1`; `stepfun-step-plan` é a da China (`api.stepfun.com`). O models.dev não traz `cost` em nenhuma das duas hoje, então o tipo `stepfun` fica com preço desconhecido.
 - **Estimativa, mostrada como faixa "~US$ típico a US$ pior caso":**
   - custo de uma chamada: `tokens_entrada × preço_entrada + tokens_saida × preço_saida`;
   - `tokens_saida` = limite de saída de `montarPedidoGeracao` (1024, ou 2048/4096 no StepFun);
