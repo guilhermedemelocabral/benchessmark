@@ -194,6 +194,14 @@ function tokenAdministrativoValido(req:Request):boolean{
   return timingSafeEqual(a,b);
 }
 function tokenAdministrativoDefinido():boolean{return Boolean(process.env.TOKEN_ADMINISTRATIVO?.trim());}
+/**
+ * Aviso ao iniciar o servidor: atrás de um proxy sem `Host $host` e `X-Forwarded-For`, todo visitante parece local (socket 127.0.0.1, Host local).
+ * Sem token, isso abre /conectar e a administração a qualquer um e tira o limite por IP. Só o token fecha essa porta com certeza.
+ */
+export function avisoProxySemToken(env:NodeJS.ProcessEnv):string|null{
+  if(env.CONFIAR_PROXY!=='true'||env.TOKEN_ADMINISTRATIVO?.trim())return null;
+  return 'Aviso: CONFIAR_PROXY=true sem TOKEN_ADMINISTRATIVO. Se o proxy não enviar Host $host e X-Forwarded-For, todo visitante passa por local: abre /conectar e a administração e não tem limite por IP. Defina TOKEN_ADMINISTRATIVO no .env (ver docs/seguranca.md).';
+}
 function protegerAdministracao(req:Request,res:Response,next:NextFunction){
   // Com token configurado, ele é exigido sempre (inclusive neste computador).
   if(tokenAdministrativoDefinido()){
@@ -573,6 +581,8 @@ if(process.env.NODE_ENV!=='test'){
         console.log(lc0.disponivel?`Lc0 local pronto (${lc0.backend}) · rede: ${lc0.rede}`:`Lc0 indisponível: ${lc0.motivo}`);
       }
       console.log(`Agente HTTP (segredo): http://${host}:${porta}/agent/${tokenAgente}`);
+      const aviso=avisoProxySemToken(process.env);
+      if(aviso)console.warn(aviso);
     })();
   });
   servidorHttp.on('error',(erro:NodeJS.ErrnoException)=>{

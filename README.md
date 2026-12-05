@@ -82,6 +82,8 @@ npm install; npm run build; npm start
 
 Abra `http://127.0.0.1:3000`.
 
+Para hospedar atrás de nginx, defina `TOKEN_ADMINISTRATIVO` (obrigatório) e use o bloco completo do proxy em [`docs/seguranca.md`](docs/seguranca.md#servidor-hospedado-atrás-de-nginx).
+
 O arquivo `VERIFICAR_XEQUE_REGIO.bat` executa a validação completa com um duplo clique.
 
 ## Verificações
@@ -129,7 +131,7 @@ Os modos clássicos (Stockfish, Leela, duas pessoas) funcionam sem IA. Para joga
 2. **Administração `/administracao`**: controle completo (endereço, autenticação, protocolo por modelo, quais modelos aparecem nas partidas). Passo a passo abaixo.
 3. **`.env`**: as variáveis `*_API_KEY` e `*_BASE_URL` de MiniMax, StepFun, OpenCode e llama.cpp (ver `.env.example`) só preenchem os provedores na **primeira execução**, quando `.dados-locais/configuracao.enc` ainda não existe. Depois disso, valem o assistente e a administração.
 
-Num servidor acessado de outro computador, o assistente só abre os campos de chave com `TOKEN_ADMINISTRATIVO` definido no `.env`; sem ele, a tela mostra o passo a passo. A conexão pela OpenRouter precisa de https nesse caso (atrás de nginx: ver `docs/seguranca.md`). Visitantes do servidor jogam contra os modelos liberados usando a chave do dono, até `LIMITE_JOGADAS_MODELO_MINUTO` jogadas por minuto por endereço (padrão 30).
+**Num servidor hospedado, defina `TOKEN_ADMINISTRATIVO` no `.env`: é obrigatório.** Com ele, o assistente e a administração pedem o token. Atrás de nginx, use o bloco completo de [`docs/seguranca.md`](docs/seguranca.md#servidor-hospedado-atrás-de-nginx) (`Host $host`, `X-Real-IP`, `X-Forwarded-For` e `X-Forwarded-Proto`): com a configuração mínima do nginx, todo visitante parece estar no próprio servidor e, sem token, qualquer um abriria os campos de chave. A conexão pela OpenRouter precisa de https nesse caso. Visitantes do servidor jogam contra os modelos liberados usando a chave do dono, até `LIMITE_JOGADAS_MODELO_MINUTO` jogadas por minuto por endereço (padrão 30).
 
 Antes de publicar, o dono confere a conexão com chaves reais pelo roteiro em [`docs/verificacao-manual-byok.md`](docs/verificacao-manual-byok.md).
 

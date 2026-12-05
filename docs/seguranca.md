@@ -13,6 +13,36 @@
 
 A administração aceita só pedidos feitos neste computador: socket loopback, sem cabeçalho de proxy (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`) e com `Host` local, o que barra DNS rebinding. Com `TOKEN_ADMINISTRATIVO` definido, o token é exigido sempre, inclusive no próprio computador, e a comparação é em tempo constante. Acesso remoto sem token é recusado mesmo com `ADMINISTRACAO_REMOTA=true`. Atrás de nginx, defina o token. `/api/benchmark/rodar` remoto exige `BENCHMARK_REMOTO=true` e o mesmo token.
 
+## Servidor hospedado atrás de nginx
+
+**Num servidor hospedado, `TOKEN_ADMINISTRATIVO` é obrigatório.** Defina-o no `.env` antes de abrir a porta ao público.
+
+O servidor decide quem é "local" pelo socket (127.0.0.1), pelo `Host` e pela ausência de cabeçalhos de proxy. Por padrão, o nginx envia `Host $proxy_host` (o endereço do `proxy_pass`, por exemplo `127.0.0.1:3000`) e não envia `X-Forwarded-For`. Com a configuração mínima, então, todo visitante parece estar neste computador: sem token, qualquer um abre `/conectar` e a administração, conecta e desconecta chaves, e ninguém cai no limite `LIMITE_JOGADAS_MODELO_MINUTO`.
+
+Use este bloco completo no nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+E no `.env`:
+
+```dotenv
+TOKEN_ADMINISTRATIVO=um-segredo-longo
+CONFIAR_PROXY=true
+```
+
+- `Host $host` e `X-Forwarded-For` fazem o servidor reconhecer o visitante como externo. Mesmo assim, o token é a proteção que não depende do proxy: com ele, a administração e `/conectar` pedem o token sempre.
+- `X-Forwarded-For` com `CONFIAR_PROXY=true` dá o IP real ao limite por minuto.
+- `X-Forwarded-Proto` diz ao servidor que o acesso é https (necessário para a OpenRouter, abaixo).
+- Ao iniciar com `CONFIAR_PROXY=true` e sem `TOKEN_ADMINISTRATIVO`, o servidor escreve um aviso no terminal.
+
 ## Assistente `/conectar` e visitantes
 
 - O portão segue `protegerAdministracao`: no próprio computador e sem `TOKEN_ADMINISTRATIVO`, entra direto; com token definido, a tela pede o token e o confere com `GET /api/administracao/provedores` antes de guardá-lo na `sessionStorage` da aba; de outro computador e sem token, mostra só o passo a passo do `.env`, sem campo de chave.

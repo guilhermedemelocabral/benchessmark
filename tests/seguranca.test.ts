@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fenValido, linhaUci } from '../server/fen';
-import { app } from '../server/index';
+import { app, avisoProxySemToken } from '../server/index';
 import { statusLc0Async } from '../server/lc0';
 import { limitarPorIp } from '../server/limite';
 import { idPublicoSala } from '../server/sala';
@@ -78,6 +78,24 @@ describe('2. Administração não abre atrás de proxy', () => {
       .set('x-token-administrativo', 'token-de-teste-com-tamanho-bom')
       .send({});
     expect(certo.status).toBe(400);
+  });
+});
+
+describe('2b. Aviso ao iniciar o servidor: proxy sem token', () => {
+  it('CONFIAR_PROXY=true sem TOKEN_ADMINISTRATIVO avisa que todo visitante vira local', () => {
+    const aviso = avisoProxySemToken({ CONFIAR_PROXY: 'true' });
+    expect(aviso).toMatch(/TOKEN_ADMINISTRATIVO/);
+    expect(aviso).toMatch(/docs\/seguranca\.md/);
+  });
+
+  it('token só com espaços conta como ausente', () => {
+    expect(avisoProxySemToken({ CONFIAR_PROXY: 'true', TOKEN_ADMINISTRATIVO: '   ' })).toMatch(/TOKEN_ADMINISTRATIVO/);
+  });
+
+  it('com token, ou sem CONFIAR_PROXY, não avisa', () => {
+    expect(avisoProxySemToken({ CONFIAR_PROXY: 'true', TOKEN_ADMINISTRATIVO: 'segredo' })).toBeNull();
+    expect(avisoProxySemToken({})).toBeNull();
+    expect(avisoProxySemToken({ CONFIAR_PROXY: 'false' })).toBeNull();
   });
 });
 
