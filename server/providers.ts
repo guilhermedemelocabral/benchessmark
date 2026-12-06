@@ -97,6 +97,15 @@ export function inferir(tipo: ProvedorInterno['tipo'], id: string): ProtocoloMod
   return 'openai-chat';
 }
 
+/** Endpoint próprio no formato Anthropic gera em `.../messages`; os modelos novos dele seguem esse protocolo. */
+function personalizadoAnthropic(provedor: ProvedorInterno): boolean {
+  return provedor.tipo === 'personalizado' && /\/messages$/.test(provedor.caminhoGeracao);
+}
+
+function protocoloDoProvedor(provedor: ProvedorInterno, id: string): ProtocoloModelo {
+  return personalizadoAnthropic(provedor) ? 'anthropic' : inferir(provedor.tipo, id);
+}
+
 export function normalizarModelos(dados: unknown, provedor: ProvedorInterno): ModeloAdministrativo[] {
   let lista: unknown[] = [];
   if (Array.isArray(dados)) lista = dados;
@@ -119,7 +128,7 @@ export function normalizarModelos(dados: unknown, provedor: ProvedorInterno): Mo
     saida.push({
       id,
       nome: (anterior?.nome || resultado.data.display_name || resultado.data.name || id).slice(0, 240),
-      protocolo: anterior?.protocolo || inferir(provedor.tipo, id),
+      protocolo: anterior?.protocolo || protocoloDoProvedor(provedor, id),
       liberado: anterior?.liberado ?? false,
       disponivel: true,
       manual: anterior?.manual ?? false,
@@ -165,7 +174,8 @@ async function lerDoProvedor(provedor: ProvedorInterno, endereco: string, maximo
 
 /** GET cru em `baseUrl + caminhoModelos`, sem normalizar: a descoberta do endpoint próprio olha a forma da resposta. */
 export function lerModelosBrutos(provedor: ProvedorInterno): Promise<unknown> {
-  return lerDoProvedor(provedor, juntarUrl(provedor.baseUrl, provedor.caminhoModelos));
+  // Gateways agregadores listam centenas de modelos: o mesmo limite da lista da OpenRouter.
+  return lerDoProvedor(provedor, juntarUrl(provedor.baseUrl, provedor.caminhoModelos), MAXIMO_BYTES_LISTA_OPENROUTER);
 }
 
 function lerListaDeModelos(provedor: ProvedorInterno, endereco: string): Promise<unknown> {
@@ -203,7 +213,8 @@ export async function buscarModelos(provedor: ProvedorInterno, permitirFallback 
   try {
     if (provedor.tipo === 'openrouter') await conferirChaveOpenRouter(provedor);
     const endereco = juntarUrl(provedor.baseUrl, provedor.caminhoModelos);
-    const dados = provedor.tipo === 'anthropic' ? await lerModelosAnthropic(provedor, endereco) : await lerListaDeModelos(provedor, endereco);
+    const anthropic = provedor.tipo === 'anthropic' || personalizadoAnthropic(provedor);
+    const dados = anthropic ? await lerModelosAnthropic(provedor, endereco) : await lerListaDeModelos(provedor, endereco);
     const modelos = normalizarModelos(dados, provedor);
     if (!modelos.length) throw new Error('O provedor não retornou uma lista de modelos reconhecível.');
     return { modelos, usouFallback: false };

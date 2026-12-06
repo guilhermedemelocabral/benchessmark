@@ -1,5 +1,5 @@
-import { conectarEndpointProprio, descobrirEndpoint } from './endpointProprio';
 import 'dotenv/config';
+import { conectarEndpointProprio, descobrirEndpoint } from './endpointProprio';
 import { Chess } from 'chess.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';

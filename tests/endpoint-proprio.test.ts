@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
@@ -6,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { conectarEndpointProprio, descobrirEndpoint } from '../server/endpointProprio';
 import { app } from '../server/index';
 import { ErroHttp } from '../server/limite';
-import { MENSAGEM_CHAVE_RECUSADA } from '../server/providers';
-import { validarEndereco } from '../server/security';
+import { buscarModelos, MENSAGEM_CHAVE_RECUSADA } from '../server/providers';
+import { fetchProtegido, juntarUrl, validarEndereco } from '../server/security';
 import { configurarPastaDados, lerBanco, type ProvedorInterno } from '../server/store';
 
 describe('endereço do endpoint próprio (personalizado)', () => {
@@ -163,5 +165,107 @@ describe('rotas do endpoint próprio', () => {
     const bloqueado = await request(app).post('/api/administracao/endpoint-proprio/descobrir').send({ baseUrl: 'http://169.254.169.254/v1', chave: '' });
     expect(bloqueado.status).toBe(400);
     expect(bloqueado.body.mensagem).toMatch(/bloqueado/);
+  });
+});
+
+describe('correções da revisão', () => {
+  it('base sem /v1 com lista em /v1/models gera em /v1/chat/completions', async () => {
+    const { ler } = lerFalso(p => p.caminhoModelos === '/models' ? new Error('O provedor respondeu com o código 404.') : LISTA_OPENAI);
+    const d = await descobrirEndpoint({ baseUrl: 'http://192.168.1.5:11434', chave: '' }, { ler });
+    expect(d).toMatchObject({ caminhoModelos: '/v1/models', caminhoGeracao: '/v1/chat/completions' });
+    expect(juntarUrl(d.baseUrl, d.caminhoGeracao)).toBe('http://192.168.1.5:11434/v1/chat/completions');
+  });
+
+  it('Anthropic com lista em /models gera em /messages ao lado dela', async () => {
+    const { ler } = lerFalso(() => LISTA_ANTHROPIC);
+    const d = await descobrirEndpoint({ baseUrl: 'https://gw.exemplo.com/anthropic/v1', chave: 'k' }, { ler });
+    expect(juntarUrl(d.baseUrl, d.caminhoGeracao)).toBe('https://gw.exemplo.com/anthropic/v1/messages');
+  });
+
+  it('host fora do ar para na primeira tentativa e diz que não conseguiu falar', async () => {
+    const { ler, chamadas } = lerFalso(() => new Error('Não foi possível acessar o provedor.'));
+    const erro = await descobrirEndpoint({ baseUrl: 'http://192.168.1.99:8080', chave: 'k' }, { ler }).catch(e => e);
+    expect(erro.status).toBe(502);
+    expect(erro.message).toMatch(/Não consegui falar com http:\/\/192\.168\.1\.99:8080/);
+    expect(chamadas).toHaveLength(1);
+  });
+
+  describe('reconexão', () => {
+    let pasta: string;
+    beforeEach(() => { pasta = mkdtempSync(join(tmpdir(), 'endpoint-chess-')); configurarPastaDados(pasta); });
+    afterEach(() => { configurarPastaDados(null); rmSync(pasta, { recursive: true, force: true }); });
+    const { ler } = lerFalso(() => LISTA_OPENAI);
+
+    it('mantém o nome e os modelos manuais, e trata base com e sem /v1 como o mesmo endpoint', async () => {
+      const { provedor } = await conectarEndpointProprio({ nome: 'Meu gateway', baseUrl: 'https://gw.exemplo.com/v1', chave: 'k1', liberados: ['modelo-a'] }, { ler });
+      const banco = lerBanco();
+      const registro = banco.provedores.find(p => p.id === provedor.id)!;
+      registro.modelos.push({ id: 'manual-x', nome: 'manual-x', protocolo: 'openai-chat', liberado: true, disponivel: true, manual: true, padrao: false });
+      const { salvarBanco } = await import('../server/store');
+      salvarBanco(banco);
+
+      const segundo = await conectarEndpointProprio({ nome: '', baseUrl: 'https://gw.exemplo.com', chave: 'k2', liberados: ['modelo-b'] }, { ler });
+      expect(segundo.provedor.id).toBe(provedor.id);
+      expect(segundo.provedor.nome).toBe('Meu gateway');
+      expect(segundo.provedor.modelos.find(m => m.id === 'manual-x')).toMatchObject({ manual: true, liberado: true, padrao: false });
+      expect(segundo.provedor.modelos.find(m => m.id === 'modelo-b')).toMatchObject({ liberado: true, padrao: true });
+      expect(lerBanco().provedores.filter(p => p.tipo === 'personalizado')).toHaveLength(1);
+    });
+  });
+
+  describe('com servidores locais de verdade', () => {
+    const servidores: Server[] = [];
+    afterEach(async () => { await Promise.all(servidores.splice(0).map(s => new Promise(r => s.close(() => r(null))))); });
+
+    async function subir(tratar: (url: string, headers: IncomingHttpHeaders) => { status: number; corpo?: unknown; location?: string }): Promise<string> {
+      const servidor = createServer((req, res) => {
+        const r = tratar(req.url ?? '', req.headers);
+        res.writeHead(r.status, { 'content-type': 'application/json', ...(r.location ? { location: r.location } : {}) });
+        res.end(r.corpo === undefined ? '' : JSON.stringify(r.corpo));
+      });
+      await new Promise<void>(r => servidor.listen(0, '127.0.0.1', () => r()));
+      servidores.push(servidor);
+      return `http://127.0.0.1:${(servidor.address() as AddressInfo).port}`;
+    }
+
+    it('redirecionamento para outra origem não leva a chave', async () => {
+      let chegou: IncomingHttpHeaders = {};
+      const destino = await subir((_url, headers) => { chegou = headers; return { status: 200, corpo: LISTA_OPENAI }; });
+      const origem = await subir(() => ({ status: 302, location: `${destino}/v1/models` }));
+      const resposta = await fetchProtegido(`${origem}/v1/models`, {
+        tipo: 'personalizado', timeoutMs: 5000, headers: { Authorization: 'Bearer segredo', 'X-Api-Key': 'segredo', Accept: 'application/json' }
+      });
+      expect(resposta.status).toBe(200);
+      expect(chegou.authorization).toBeUndefined();
+      expect(chegou['x-api-key']).toBeUndefined();
+      expect(chegou.accept).toBe('application/json');
+    });
+
+    it('redirecionamento na mesma origem mantém a chave', async () => {
+      let chegou: IncomingHttpHeaders = {};
+      const base = await subir((url, headers) => {
+        if (url === '/velho') return { status: 307, location: '/novo' };
+        chegou = headers;
+        return { status: 200, corpo: LISTA_OPENAI };
+      });
+      await fetchProtegido(`${base}/velho`, { tipo: 'personalizado', timeoutMs: 5000, headers: { Authorization: 'Bearer segredo' } });
+      expect(chegou.authorization).toBe('Bearer segredo');
+    });
+
+    it('Atualizar modelos de um endpoint Anthropic pagina e mantém o protocolo anthropic', async () => {
+      const urls: string[] = [];
+      const base = await subir(url => {
+        urls.push(url);
+        return { status: 200, corpo: { data: Array.from({ length: 25 }, (_, i) => ({ type: 'model', id: `claude-${i}` })), has_more: false, first_id: 'claude-0', last_id: 'claude-24' } };
+      });
+      const provedor: ProvedorInterno = {
+        id: 'p', nome: 'gw', tipo: 'personalizado', baseUrl: base, ativo: true, autenticacao: 'x-api-key', chave: 'k',
+        caminhoModelos: '/v1/models', caminhoGeracao: '/v1/messages', tempoLimiteMs: 5000, modelos: []
+      };
+      const { modelos } = await buscarModelos(provedor, false);
+      expect(urls[0]).toBe('/v1/models?limit=1000');
+      expect(modelos).toHaveLength(25);
+      expect(new Set(modelos.map(m => m.protocolo))).toEqual(new Set(['anthropic']));
+    });
   });
 });

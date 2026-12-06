@@ -18,7 +18,8 @@ export interface DescobertaEndpoint {
   autenticacao: TipoAutenticacao;
   formato: FormatoEndpoint;
   caminhoModelos: CaminhoModelos;
-  caminhoGeracao: '/chat/completions' | '/v1/messages';
+  /** Fica ao lado da lista que respondeu: `/v1/models` gera em `/v1/...`; `/models` gera na própria base. */
+  caminhoGeracao: '/chat/completions' | '/v1/chat/completions' | '/messages' | '/v1/messages';
   modelos: ModeloAdministrativo[];
   /** `http` fora deste computador: a chave vai sem criptografia até o endpoint. */
   semCriptografia: boolean;
@@ -34,6 +35,13 @@ const TEMPO_LIMITE_PADRAO_MS = 30_000;
 const MAXIMO_MODELOS = 1000;
 const CAMINHOS: readonly CaminhoModelos[] = ['/models', '/v1/models'];
 const HOSTS_LOCAIS = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** Falhas do host inteiro (fora do ar, lento, resposta grande demais, redirecionamento recusado): tentar outro caminho não ajuda. */
+const FALHA_DO_HOST = /demorou demais|Não foi possível acessar|resolver o endereço|maior que o limite|redirecion/i;
+
+/** Endereço sem o /v1 final, para reconhecer `https://gw` e `https://gw/v1` como o mesmo endpoint. */
+function semV1(base: string): string {
+  return base.replace(/\/v1$/i, '');
+}
 
 function limparChave(entrada: string): string {
   const chave = entrada.trim();
@@ -104,7 +112,9 @@ export async function descobrirEndpoint(entrada: { baseUrl: string; chave: strin
       try {
         dados = await ler(provedor);
       } catch (erro) {
-        if (erro instanceof Error && erro.message === MENSAGEM_CHAVE_RECUSADA) recusada = true;
+        const mensagem = erro instanceof Error ? erro.message : '';
+        if (mensagem === MENSAGEM_CHAVE_RECUSADA) recusada = true;
+        else if (FALHA_DO_HOST.test(mensagem)) throw new ErroHttp(502, `Não consegui falar com ${baseUrl}: ${mensagem}`);
         continue;
       }
       const formato = formatoDaLista(dados);
@@ -120,7 +130,7 @@ export async function descobrirEndpoint(entrada: { baseUrl: string; chave: strin
         autenticacao,
         formato,
         caminhoModelos: caminho,
-        caminhoGeracao: formato === 'anthropic' ? '/v1/messages' : '/chat/completions',
+        caminhoGeracao: `${caminho === '/v1/models' ? '/v1' : ''}${formato === 'anthropic' ? '/messages' : '/chat/completions'}`,
         modelos,
         semCriptografia: url.protocol === 'http:' && !HOSTS_LOCAIS.has(url.hostname)
       };
@@ -144,11 +154,14 @@ export async function conectarEndpointProprio(
   if (!liberados.length) throw new ErroHttp(400, 'Marque ao menos um modelo da lista para as partidas.');
   if (liberados.length !== new Set(entrada.liberados).size) throw new ErroHttp(400, 'Algum modelo marcado não está mais na lista do endpoint. Busque os modelos de novo.');
 
-  const nome = entrada.nome?.trim().slice(0, 60) || new URL(descoberta.baseUrl).host;
   const chave = limparChave(entrada.chave);
   const banco = lerBanco();
-  const indice = banco.provedores.findIndex(p => p.tipo === 'personalizado' && p.baseUrl === descoberta.baseUrl);
+  const indice = banco.provedores.findIndex(p => p.tipo === 'personalizado' && semV1(p.baseUrl) === semV1(descoberta.baseUrl));
   const anterior = indice >= 0 ? banco.provedores[indice] : undefined;
+  // Nome vazio na reconexão mantém o que o dono já tinha dado.
+  const nome = entrada.nome?.trim().slice(0, 60) || anterior?.nome || new URL(descoberta.baseUrl).host;
+  // Modelos que o dono incluiu à mão na Administração continuam, mesmo fora da lista do endpoint.
+  const manuais = (anterior?.modelos ?? []).filter(m => m.manual && !ids.has(m.id));
   const registro: ProvedorInterno = {
     id: anterior?.id ?? novoId(),
     nome,
@@ -159,7 +172,10 @@ export async function conectarEndpointProprio(
     caminhoModelos: descoberta.caminhoModelos,
     caminhoGeracao: descoberta.caminhoGeracao,
     tempoLimiteMs: anterior?.tempoLimiteMs ?? TEMPO_LIMITE_PADRAO_MS,
-    modelos: descoberta.modelos.map(m => ({ ...m, liberado: liberados.includes(m.id), padrao: m.id === liberados[0] })),
+    modelos: [
+      ...descoberta.modelos.map(m => ({ ...m, liberado: liberados.includes(m.id), padrao: m.id === liberados[0] })),
+      ...manuais.map(m => ({ ...m, padrao: false }))
+    ],
     chave: chave || undefined,
     atualizadoEm: new Date().toISOString()
   };

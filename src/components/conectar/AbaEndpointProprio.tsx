@@ -101,6 +101,7 @@ export function AbaEndpointProprio({ ocupado, aoConectar, aoErro, aoLimparMensag
             spellCheck={false}
             placeholder="https://meu-gateway.exemplo/v1"
             value={endereco}
+            disabled={buscando}
             onChange={(e) => {
               setEndereco(e.target.value);
               esquecerDescoberta();
@@ -116,6 +117,7 @@ export function AbaEndpointProprio({ ocupado, aoConectar, aoErro, aoLimparMensag
             autoComplete="off"
             spellCheck={false}
             value={chave}
+            disabled={buscando}
             onChange={(e) => {
               setChave(e.target.value);
               esquecerDescoberta();
@@ -146,7 +148,14 @@ export function AbaEndpointProprio({ ocupado, aoConectar, aoErro, aoLimparMensag
           {descoberta.modelos.length >= MODELOS_PARA_FILTRO && (
             <div className="campo-regio">
               <label htmlFor="campo-endpoint-filtro">Filtrar modelos</label>
-              <input id="campo-endpoint-filtro" type="search" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+              <input
+                id="campo-endpoint-filtro"
+                type="search"
+                value={filtro}
+                onChange={(e) => setFiltro(e.target.value)}
+                // Enter no filtro não pode enviar o formulário e conectar.
+                onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+              />
             </div>
           )}
           <ul className="lista-modelos-endpoint">

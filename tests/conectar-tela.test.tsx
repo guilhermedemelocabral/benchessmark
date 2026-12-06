@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CasoBenchessmark, EstadoConfiguracao, ModeloPublico, ProvedorAdministrativo } from '../src/types';
 
@@ -661,6 +661,20 @@ describe('aba Endpoint próprio (BYOK custom)', () => {
     // O próximo endpoint começa do zero: nome e endereço do anterior não passam para ele.
     expect(screen.getByLabelText('Nome (opcional)')).toHaveValue('');
     expect(screen.getByLabelText('Endereço base')).toHaveValue('');
+  });
+
+  it('Enter no filtro não conecta', async () => {
+    const muitos = Array.from({ length: 14 }, (_, i) => ({ id: `m-${i}`, nome: `m-${i}` }));
+    vi.mocked(descobrirEndpoint).mockResolvedValue({ ...DESCOBERTA, modelos: muitos });
+    await abrirAba();
+    fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: 'https://gw.exemplo/v1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
+    fireEvent.click(await screen.findByLabelText('m-3'));
+    const filtro = screen.getByLabelText('Filtrar modelos');
+    const enter = createEvent.keyDown(filtro, { key: 'Enter' });
+    fireEvent(filtro, enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(conectarEndpoint).not.toHaveBeenCalled();
   });
 
   it('erro na busca aparece na tela', async () => {

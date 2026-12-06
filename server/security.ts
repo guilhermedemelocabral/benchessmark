@@ -85,10 +85,19 @@ interface OpcoesFetchProtegido {
   sinal?: AbortSignal;
 }
 
+const CABECALHOS_DE_CREDENCIAL = new Set(['authorization', 'x-api-key', 'x-goog-api-key', 'api-key', 'cookie']);
+
+/** Cópia dos cabeçalhos sem os que carregam chave ou sessão. */
+function semCredenciais(headers: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (!headers) return headers;
+  return Object.fromEntries(Object.entries(headers).filter(([nome]) => !CABECALHOS_DE_CREDENCIAL.has(nome.toLowerCase())));
+}
+
 export async function fetchProtegido(endereco: string, opcoes: OpcoesFetchProtegido): Promise<{ status: number; dados: unknown }> {
   const maximo = opcoes.maximoBytes ?? Number(process.env.TAMANHO_MAXIMO_RESPOSTA_BYTES || 1_048_576);
   const maximoRedirecionamentos = opcoes.redirecionamentos ?? Number(process.env.REDIRECIONAMENTOS_MAXIMOS || 2);
   let atual = await validarEndereco(endereco, opcoes.tipo);
+  let headers = opcoes.headers;
 
   for (let tentativa = 0; tentativa <= maximoRedirecionamentos; tentativa += 1) {
     if (opcoes.sinal?.aborted) throw new Error('A solicitação foi cancelada.');
@@ -101,7 +110,7 @@ export async function fetchProtegido(endereco: string, opcoes: OpcoesFetchProteg
     try {
       resposta = await fetch(atual, {
         method: opcoes.method ?? 'GET',
-        headers: opcoes.headers,
+        headers,
         body: opcoes.body,
         signal: controle.signal,
         redirect: 'manual'
@@ -120,7 +129,11 @@ export async function fetchProtegido(endereco: string, opcoes: OpcoesFetchProteg
     if ([301, 302, 303, 307, 308].includes(resposta.status)) {
       const destino = resposta.headers.get('location');
       if (!destino || tentativa === maximoRedirecionamentos) throw new Error('O provedor redirecionou a solicitação além do limite permitido.');
-      atual = await validarEndereco(new URL(destino, atual).toString(), opcoes.tipo);
+      const proximo = await validarEndereco(new URL(destino, atual).toString(), opcoes.tipo);
+      // A chave vai nos cabeçalhos: um redirecionamento não pode tirar a criptografia nem levá-la a outro endereço.
+      if (atual.protocol === 'https:' && proximo.protocol === 'http:') throw new Error('O provedor redirecionou de https para http; a chave não foi enviada.');
+      if (proximo.origin !== atual.origin) headers = semCredenciais(headers);
+      atual = proximo;
       continue;
     }
 
