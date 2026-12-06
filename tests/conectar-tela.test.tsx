@@ -658,6 +658,9 @@ describe('aba Endpoint próprio (BYOK custom)', () => {
     expect(await screen.findByText(/Conexão com Meu gateway pronta/)).toBeInTheDocument();
     expect(conectarEndpoint).toHaveBeenCalledWith({ nome: 'Meu gateway', baseUrl: 'https://gw.exemplo/v1', chave: 'sk-teste', liberados: ['modelo-b'] });
     expect(screen.getByLabelText('Chave de API')).toHaveValue('');
+    // O próximo endpoint começa do zero: nome e endereço do anterior não passam para ele.
+    expect(screen.getByLabelText('Nome (opcional)')).toHaveValue('');
+    expect(screen.getByLabelText('Endereço base')).toHaveValue('');
   });
 
   it('erro na busca aparece na tela', async () => {
@@ -666,5 +669,10 @@ describe('aba Endpoint próprio (BYOK custom)', () => {
     fireEvent.change(screen.getByLabelText('Endereço base'), { target: { value: 'https://gw.exemplo/v1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
     expect(await screen.findByText(/O endpoint recusou a chave/)).toBeInTheDocument();
+    // Nova busca que dá certo tira o aviso antigo da tela.
+    vi.mocked(descobrirEndpoint).mockResolvedValue(DESCOBERTA);
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar modelos' }));
+    expect(await screen.findByText('OpenAI (chat/completions)')).toBeInTheDocument();
+    expect(screen.queryByText(/O endpoint recusou a chave/)).toBeNull();
   });
 });

@@ -312,6 +312,7 @@ export function Conectar({ aoVoltar, aoAbrirAdministracao, aoJogarContraIa, irPa
                   ocupado={ocupado}
                   aoConectar={aoConectarEndpoint}
                   aoErro={(texto) => setMensagem({ tipo: 'erro', texto })}
+                  aoLimparMensagem={() => setMensagem(null)}
                 />
               )}
             </section>

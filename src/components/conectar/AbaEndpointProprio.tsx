@@ -7,6 +7,8 @@ interface Props {
   /** Devolve `true` quando conectou; aí a aba limpa a chave e a descoberta. */
   aoConectar: (dados: { nome?: string; baseUrl: string; chave: string; liberados: string[] }) => Promise<boolean>;
   aoErro: (texto: string) => void;
+  /** Some com o aviso anterior (por exemplo, a chave recusada) quando uma nova busca começa. */
+  aoLimparMensagem: () => void;
 }
 
 /** A partir de quantos modelos aparece o filtro da lista. */
@@ -21,7 +23,7 @@ const NOME_FORMATO: Record<DescobertaEndpoint['formato'], string> = {
  * Endpoint próprio (BYOK custom): o dono informa endereço e chave; o servidor faz GET nos caminhos de lista e devolve formato e
  * modelos. Mudar o endereço ou a chave descarta a descoberta, para não conectar uma lista de outro endpoint.
  */
-export function AbaEndpointProprio({ ocupado, aoConectar, aoErro }: Props) {
+export function AbaEndpointProprio({ ocupado, aoConectar, aoErro, aoLimparMensagem }: Props) {
   const [nome, setNome] = useState('');
   const [endereco, setEndereco] = useState('');
   const [chave, setChave] = useState('');
@@ -38,6 +40,7 @@ export function AbaEndpointProprio({ ocupado, aoConectar, aoErro }: Props) {
 
   async function buscarModelos() {
     setBuscando(true);
+    aoLimparMensagem();
     esquecerDescoberta();
     try {
       const achado = await descobrirEndpoint(endereco.trim(), chave);
@@ -59,6 +62,9 @@ export function AbaEndpointProprio({ ocupado, aoConectar, aoErro }: Props) {
     }
     const conectou = await aoConectar({ nome: nome.trim() || undefined, baseUrl: endereco.trim(), chave, liberados: marcados });
     if (conectou) {
+      // O próximo endpoint começa do zero; senão herdaria o nome e o endereço deste.
+      setNome('');
+      setEndereco('');
       setChave('');
       esquecerDescoberta();
     }
