@@ -50,7 +50,7 @@ Os valores de Elo são parâmetros internos do Stockfish (e, abaixo de ~1320, se
 
 ## Executável nativo
 
-`INSTALAR_STOCKFISH_MAXIMO.bat` chama `scripts/instalar-stockfish-nativo.ps1`.
+No Windows, rode `powershell -ExecutionPolicy Bypass -File scripts/instalar-stockfish-nativo.ps1`.
 
 O instalador:
 

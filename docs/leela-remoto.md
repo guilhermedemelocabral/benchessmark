@@ -16,7 +16,7 @@ A VPS só tem CPU. A Leela (Lc0 + rede BT4) roda **nesta máquina com GPU** e o 
 ## 1. Nesta máquina (GPU)
 
 1. Tailscale ligado (IP atual: confira com `tailscale ip -4`).
-2. Duplo clique em `INICIAR_LEELA_WORKER.bat` **ou**:
+2. Rode o worker:
 
 ```bat
 set LC0_WORKER=1

@@ -4,7 +4,6 @@
  *
  * Uso:
  *   npm run lc0:worker
- *   ou INICIAR_LEELA_WORKER.bat
  *
  * Env:
  *   LC0_WORKER_PORT=3010

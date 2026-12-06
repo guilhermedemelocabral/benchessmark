@@ -1,138 +1,122 @@
-# Chess
+# Benchessmark
 
-Jogo de xadrez autoral para navegador, inteiramente em português do Brasil, com tabuleiro grande, peças vetoriais próprias, sons, relógios, partida local e **Stockfish 18** / **Leela** como adversários de verdade. Modelos de linguagem podem ser ligados, mas **ainda não jogam bem**.
+Xadrez no navegador, todo em português do Brasil, com **Stockfish 18** e **Leela (Lc0)** como adversários de verdade. Inclui o **Benchessmark**, um banco de provas que mede como modelos de linguagem jogam em comparação com o Stockfish. Na tela, o jogo se chama **Xeque Régio**.
 
-## O que está incluído
+Código aberto sob a licença **GPL-3.0-or-later** (ver [Licença](#licença)).
 
-- **Duas pessoas no mesmo dispositivo**, com nomes, relógios, desfazer, empate, desistência e inversão automática opcional.
-- **Stockfish 18 no servidor** (nativo se instalado, senão WASM Node em `motores/stockfish-18/`) + **Leela (Lc0)** na GPU. O browser só exibe; o cálculo pesado fica no note.
-- Níveis: **Fraldinha (400)** → **2500** + **máximo**. Instalar SF nativo: `INSTALAR_STOCKFISH_MAXIMO.bat`.
-- Instalação da Leela: `npm run lc0:instalar`. Detalhes: `docs/stockfish.md`, `docs/plano-lc0.md`.
-- **Modelos** (opcional): assistência **puro / orientado / precisão régia**. Pipeline pronto; **o jogo ainda é fraco**. Para adversário sério, use Stockfish ou Leela.
-- **Benchessmark** (medir modelo vs SF MultiPV): botão no salão ou `/benchessmark`. Doc: `docs/benchessmark.md`.
-- **Duelo de motores** (SF/Lc0) e duelo/benchmark de modelos (experimental).
-- **Benchmark headless** no terminal:
+## O que tem
+
+- **Duas pessoas no mesmo aparelho**, com nomes, relógios, desfazer, empate, desistência e giro automático do tabuleiro (opcional).
+- **Stockfish 18 no servidor**: nativo, se instalado; senão, o WASM em `motores/stockfish-18/`. Níveis de **Fraldinha (400)** a **2500**, mais **Máximo**.
+- **Leela (Lc0)** na GPU, local ou remota (ver [`docs/leela-remoto.md`](docs/leela-remoto.md)).
+- **Modelos de linguagem** (opcional), com assistência **puro / orientado / precisão régia**. Eles fazem lances legais, mas **ainda jogam mal**; para adversário sério, use Stockfish ou Leela.
+- **Benchessmark**: botão no salão ou rota `/benchessmark`. Mede o modelo contra o Stockfish com MultiPV ([`docs/benchessmark.md`](docs/benchessmark.md)).
+- **Duelo de motores** (Stockfish × Leela) e duelo/benchmark de modelos (experimental), inclusive pelo terminal:
 
 ```powershell
 npm run benchmark -- --ajuda
-npm run benchmark -- --a lc0 --b aleatorio --partidas 2 --nivel 1600
 ```
-- Regras completas por `chess.js`: xeque, xeque-mate, roque, en passant, promoção, afogamento, repetição, cinquenta lances e material insuficiente.
-- Relógio baseado em timestamps, com ultrarrápida, relâmpago, rápida, clássica, partida sem relógio e configuração personalizada de 1 a 180 minutos com até 60 segundos de incremento.
-- Persistência da posição, do PGN, da orientação e dos relógios no navegador.
-- Histórico visível com letras das peças em português; PGN exportado no padrão internacional.
-- Temas Salão Régio, Ébano Noturno e Galeria Clara.
-- Sons sintetizados localmente com Web Audio API.
-- Assistente `/conectar` para o dono ligar uma IA: OpenRouter (OAuth com teto de gasto) ou chave colada.
-- Administração local separada em `/administracao`.
-- Chaves criptografadas com AES-256-GCM no servidor local.
-- Descoberta de modelos e escopo “Mostrar nas partidas”.
-- Presets para MiniMax, StepFun, OpenCode Zen, OpenCode Go e llama.cpp na porta 8085.
-- Interface adaptada para computador, tablet, celular e paisagem.
-
-## Requisitos no Windows
-
-- Windows 10 ou Windows 11.
-- Node.js 22 LTS ou versão compatível posterior.
-- npm incluído com o Node.js.
-
-O projeto é executado nativamente. Não é necessário instalar uma camada Linux nem um sistema de contêineres.
-
-## Início rápido
-
-No Windows, depois de instalar o Node.js, dê dois cliques em `INICIAR_XEQUE_REGIO.bat`. O pacote já contém o build pronto: o arquivo inicia o servidor local e abre o navegador sem precisar instalar dependências. Caso o build tenha sido removido, ele oferece a reconstrução pelo npm.
-
-## Instalação manual
-
-Abra o PowerShell na pasta onde o projeto foi extraído.
 
 ```powershell
-npm install
+npm run benchmark -- --a lc0 --b aleatorio --partidas 2 --nivel 1600
 ```
 
-Para criar um arquivo de ambiente opcional:
+- Regras completas via `chess.js`: roque, en passant, promoção, afogamento, repetição, cinquenta lances e material insuficiente.
+- Relógio por timestamps: ultrarrápida, relâmpago, rápida, clássica, sem relógio ou personalizado (1 a 180 min, incremento até 60 s).
+- Posição, PGN, orientação e relógios salvos no navegador; PGN exportado no padrão internacional.
+- Temas Salão Régio, Ébano Noturno e Galeria Clara; sons sintetizados com Web Audio; layout para computador, tablet e celular.
+- Conexão de IA pelo dono do servidor (OpenRouter, chave colada ou endpoint próprio), com chaves criptografadas em AES-256-GCM.
+
+## Requisitos
+
+- **Node.js 22** ou mais novo (com npm) e **Git**.
+- Um navegador atual (Chrome, Edge, Firefox ou Safari).
+- Testado no **Windows 11**. O núcleo (servidor Node + Stockfish WASM) não depende do Windows, mas Linux e macOS ainda não foram testados.
+- Opcionais, só no Windows:
+  - o instalador do Stockfish nativo (`scripts/instalar-stockfish-nativo.ps1`);
+  - o instalador da Leela (`npm run lc0:instalar`), que baixa o Lc0 para **NVIDIA com CUDA 12** e uma rede BT4 que usa cerca de 4 GB de VRAM.
+
+## Instalação
+
+1. Clone o repositório:
+
+```powershell
+git clone https://github.com/guilhermedemelocabral/benchessmark.git
+```
+
+2. Entre na pasta e instale as dependências. O `npm install` também prepara o Stockfish 18 WASM em `public/stockfish/` e `motores/stockfish-18/`:
+
+```powershell
+cd benchessmark; npm install
+```
+
+3. (Opcional) Crie o arquivo de ambiente. Sem ele, o app usa os padrões:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-## Desenvolvimento
+No Linux ou macOS, use `cp .env.example .env`.
+
+## Rodar em desenvolvimento
 
 ```powershell
 npm run dev
 ```
 
-Abra `http://127.0.0.1:5173`.
+Abra `http://127.0.0.1:5173`. A administração fica em `http://127.0.0.1:5173/administracao`.
 
-A administração fica em `http://127.0.0.1:5173/administracao`.
-
-## Produção local
-
-O build incluído é autocontido no servidor. Para apenas executar:
+## Rodar em produção
 
 ```powershell
-node .\dist-server\index.cjs
+npm run build; npm start
 ```
 
-Para reconstruir a partir do código-fonte e iniciar:
+Abra `http://127.0.0.1:3000`. Por padrão o servidor só escuta em `127.0.0.1` (`APP_HOST` no `.env`).
+
+**Para hospedar para outras pessoas**, defina `TOKEN_ADMINISTRATIVO` no `.env` (obrigatório) e use o bloco completo do nginx em [`docs/seguranca.md`](docs/seguranca.md#servidor-hospedado-atrás-de-nginx).
+
+## Motores opcionais
+
+- **Stockfish nativo** (mais forte e mais rápido que o WASM), no Windows:
 
 ```powershell
-npm install; npm run build; npm start
+powershell -ExecutionPolicy Bypass -File scripts/instalar-stockfish-nativo.ps1
 ```
 
-Abra `http://127.0.0.1:3000`.
-
-Para hospedar atrás de nginx, defina `TOKEN_ADMINISTRATIVO` (obrigatório) e use o bloco completo do proxy em [`docs/seguranca.md`](docs/seguranca.md#servidor-hospedado-atrás-de-nginx).
-
-O arquivo `VERIFICAR_XEQUE_REGIO.bat` executa a validação completa com um duplo clique.
-
-## Verificações
+- **Leela na GPU** (Windows + NVIDIA):
 
 ```powershell
-npm run typecheck
+npm run lc0:instalar
 ```
 
-```powershell
-npm run lint
-```
+- **Leela remota** (servidor só com CPU falando com um PC com GPU): ver [`docs/leela-remoto.md`](docs/leela-remoto.md).
 
-```powershell
-npm test
-```
-
-```powershell
-npx playwright install chromium; npm run build; npm run test:e2e
-```
-
-```powershell
-npm run verificar
-```
-
-## Modelos — estado atual
-
-Os modelos **estão conectados e fazem lances legais**. Isso não significa que joguem xadrez.
-
-Hoje o típico é:
-
-- lance legal, mas fraco ou sem plano;
-- recusa/alucinação → o servidor descarta e o Stockfish entra no lugar;
-- mesmo com **precisão régia** (lista do SF + modelo escolhe), o nível fica longe de um motor.
-
-Use modelo para testar provedor, prompt e Benchessmark. **Não use como adversário.** Força de verdade: Stockfish (níveis 400–máximo) ou Leela na GPU.
+Detalhes em [`docs/stockfish.md`](docs/stockfish.md) e [`docs/plano-lc0.md`](docs/plano-lc0.md).
 
 ## Conectar uma IA
 
 Os modos clássicos (Stockfish, Leela, duas pessoas) funcionam sem IA. Para jogar contra modelos de linguagem e rodar o Benchessmark, o dono do servidor conecta a própria chave. São três caminhos:
 
 1. **Assistente `/conectar`** (o mais curto). Sem IA conectada, o Início mostra o cartão **Conectar IA**; a administração tem o botão **Conectar IA (assistente)**. Ali:
-   - **OpenRouter**: você entra na OpenRouter, aprova e volta. A chave nasce com teto de gasto (padrão US$ 5) e validade (padrão sem validade), escolhidos antes do clique. O teto aceita um valor maior que zero e menor que 1.000.000, com até 2 casas; vazio = sem teto.
+   - **OpenRouter**: você entra na OpenRouter, aprova e volta. A chave nasce com teto de gasto e validade, escolhidos antes do clique:
+     - teto: padrão US$ 5; aceita um valor maior que zero e menor que 1.000.000, com até 2 casas; vazio = sem teto;
+     - validade: padrão sem validade.
    - **Colar chave**: escolha o provedor da lista (OpenRouter, OpenAI, Anthropic, Google Gemini, MiniMax, StepFun, OpenCode Zen/Go ou llama.cpp local), siga o link "Onde pegar a chave" e cole. O servidor confere a chave antes de guardar. Chave colada não tem teto aqui: crie no provedor uma chave com limite.
-   - **Endpoint próprio**: informe o endereço base de qualquer endpoint compatível com OpenAI ou Anthropic (seu gateway, vLLM, Ollama, LM Studio) e a chave, se ele pedir. O servidor faz GET em `/models` e `/v1/models`, tenta `Authorization: Bearer` e `x-api-key`, descobre o formato e lista os modelos; você marca quais vão para as partidas. Dá para conectar vários. Aceita `http` e rede privada (`10.x`, `172.16–31.x`, `192.168.x`), com aviso de que a chave vai sem criptografia; os metadados de nuvem (`169.254.x`) continuam bloqueados.
+   - **Endpoint próprio**: para qualquer endpoint compatível com OpenAI ou Anthropic (seu gateway, vLLM, Ollama, LM Studio).
+     - Informe o endereço base e a chave, se ele pedir.
+     - O servidor faz GET em `/models` e `/v1/models`, tenta `Authorization: Bearer` e `x-api-key`, descobre o formato e lista os modelos.
+     - Você marca quais vão para as partidas. Dá para conectar vários.
+     - Aceita `http` e rede privada (`10.x`, `172.16–31.x`, `192.168.x`), com aviso de que a chave vai sem criptografia; os metadados de nuvem (`169.254.x`) continuam bloqueados.
    - **Conectados**: cada provedor mostra quantos modelos estão liberados, a chave mascarada e o botão **Desconectar**. Desconectar a OpenRouter apaga a chave deste servidor; ela continua válida lá até ser revogada em [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
 2. **Administração `/administracao`**: controle completo (endereço, autenticação, protocolo por modelo, quais modelos aparecem nas partidas). Passo a passo abaixo.
 3. **`.env`**: as variáveis `*_API_KEY` e `*_BASE_URL` de MiniMax, StepFun, OpenCode e llama.cpp (ver `.env.example`) só preenchem os provedores na **primeira execução**, quando `.dados-locais/configuracao.enc` ainda não existe. Depois disso, valem o assistente e a administração.
 
-**Num servidor hospedado, defina `TOKEN_ADMINISTRATIVO` no `.env`: é obrigatório.** Com ele, o assistente e a administração pedem o token. Atrás de nginx, use o bloco completo de [`docs/seguranca.md`](docs/seguranca.md#servidor-hospedado-atrás-de-nginx) (`Host $host`, `X-Real-IP`, `X-Forwarded-For` e `X-Forwarded-Proto`): com a configuração mínima do nginx, todo visitante parece estar no próprio servidor e, sem token, qualquer um abriria os campos de chave. A conexão pela OpenRouter precisa de https nesse caso. Visitantes do servidor jogam contra os modelos liberados usando a chave do dono, até `LIMITE_JOGADAS_MODELO_MINUTO` jogadas por minuto por endereço (padrão 30).
+**Num servidor hospedado, defina `TOKEN_ADMINISTRATIVO` no `.env`: é obrigatório.** Com ele, o assistente e a administração pedem o token.
+
+- **nginx:** use o bloco completo de [`docs/seguranca.md`](docs/seguranca.md#servidor-hospedado-atrás-de-nginx) (`Host $host`, `X-Real-IP`, `X-Forwarded-For` e `X-Forwarded-Proto`). Com a configuração mínima, todo visitante parece estar no próprio servidor e, sem token, qualquer um abriria os campos de chave.
+- **OpenRouter:** nesse caso, a conexão precisa de https.
+- **Visitantes:** jogam contra os modelos liberados usando a chave do dono, até `LIMITE_JOGADAS_MODELO_MINUTO` jogadas por minuto por endereço (padrão 30).
 
 Antes de publicar, o dono confere a conexão com chaves reais pelo roteiro em [`docs/verificacao-manual-byok.md`](docs/verificacao-manual-byok.md).
 
@@ -216,7 +200,7 @@ Preset incluído:
 - Geração: `POST /chat/completions`
 - Sem autenticação por padrão
 
-Exemplo para uma instalação existente do `llama-server.exe`:
+Exemplo para uma instalação existente do `llama-server`:
 
 ```powershell
 .\llama-server.exe -m "C:\modelos\seu-modelo.gguf" --host 127.0.0.1 --port 8085
@@ -236,7 +220,11 @@ O preset personalizado permite editar:
 - catálogo manual;
 - protocolo por modelo.
 
-Endereços remotos sem HTTPS são bloqueados. HTTP é permitido somente no loopback. Endereços de metadata, esquemas perigosos e redes privadas não autorizadas são rejeitados.
+Regras de endereço:
+
+- aceita `http` e rede privada (`10.x`, `172.16–31.x`, `192.168.x`), com aviso de que a chave vai sem criptografia;
+- continuam bloqueados os esquemas perigosos e os endereços de metadados de nuvem (`169.254.x`, `fe80::`, `metadata.google.internal`);
+- o servidor não manda a chave num redirecionamento de https para http nem para outro domínio.
 
 ## Armazenamento local e chaves
 
@@ -254,17 +242,50 @@ Remove-Item .dados-locais\configuracao.enc,.dados-locais\chave-mestra.bin -Force
 ## Estrutura
 
 - `src/components`: telas, tabuleiro, peças e controles.
-- `src/workers`: motor clássico.
+- `src/workers`: motor clássico no navegador.
 - `src/lib`: relógio, sons, notação, API e persistência.
-- `server`: armazenamento criptografado, segurança de endpoints e adaptadores de protocolo.
-- `tests`: regras, relógio, interface, provedores e servidor.
-- `e2e`: fluxos Playwright para computador e celular.
-- `docs`: arquitetura, direção visual, segurança e protocolos.
+- `server`: Stockfish, Leela, armazenamento criptografado, segurança de endpoints e adaptadores de protocolo.
+- `motores`: Stockfish 18 WASM do servidor e, depois de instalados, Lc0 e redes.
+- `scripts`: preparo do Stockfish, instaladores e benchmark headless.
+- `tests`: testes Vitest (ver [`docs/testes.md`](docs/testes.md)).
+- `docs`: arquitetura, segurança, protocolos e decisões de projeto.
+
+## Testes
+
+```powershell
+npm test
+```
+
+Verificação completa (lint, testes, build com checagem de tipos e Stockfish), a mesma que precisa passar antes de um pull request:
+
+```powershell
+npm run verificar
+```
+
+A suíte não chama serviços pagos: os provedores são simulados.
 
 ## Limites conhecidos
 
-- Os níveis do Stockfish usam `UCI_LimitStrength` / Elo aproximado; não são classificações FIDE oficiais. O nível **Força máxima** joga sem freio.
-- A primeira carga do Stockfish baixa ~110 MB de WASM (build completo). O script `npm run stockfish` garante os binários em `public/stockfish/`.
-- Chamadas reais aos serviços pagos dependem das chaves do usuário. A suíte automatizada não consome créditos.
-- **Modelos ainda não jogam bem.** O servidor só garante lance legal (lista fechada + revalidação + fallback Stockfish). Qualidade de jogo continua ruim; isso é limitação conhecida, não bug de conexão.
-- Nesta sandbox de criação, o Chromium instalado possui uma política gerenciada que bloqueia todas as URLs. Por isso os testes Playwright e as capturas automáticas não puderam navegar até o servidor local aqui; a suíte está incluída para execução normal no Windows. Foram executados 20 testes de DOM, idioma, regras, relógio, servidor e protocolos, além do build e de um teste HTTP do servidor de produção.
+- Os níveis do Stockfish usam `UCI_LimitStrength` / Elo aproximado; não são classificações FIDE oficiais. O nível **Máximo** joga sem freio.
+- **Modelos ainda não jogam bem.** O servidor só garante lance legal (lista fechada + revalidação + fallback Stockfish). A qualidade de jogo é uma limitação conhecida, não um defeito de conexão.
+- Chamadas reais a serviços pagos dependem das chaves de quem hospeda.
+
+## Como contribuir
+
+1. Abra uma issue descrevendo o problema ou a ideia antes de um pull request grande.
+2. Faça um fork e crie um branch.
+3. Mantenha o código, as mensagens e a interface em português do Brasil.
+4. Rode `npm run verificar` e só envie o pull request com tudo passando.
+5. Nunca envie chaves, `.env` ou `.dados-locais/`. Em exemplos e testes, use os endereços de documentação `198.51.100.x` e `203.0.113.x` e nomes genéricos.
+
+## Segurança
+
+Achou uma vulnerabilidade? Não abra issue pública: use **Security → Report a vulnerability** neste repositório. O modelo de segurança está em [`docs/seguranca.md`](docs/seguranca.md).
+
+## Licença
+
+Copyright (C) 2026 os autores do Benchessmark.
+
+Este programa é software livre: você pode redistribuí-lo e/ou modificá-lo sob os termos da **GNU General Public License** publicada pela Free Software Foundation, na versão 3 ou (a seu critério) qualquer versão posterior. Ele é distribuído na esperança de ser útil, mas **sem nenhuma garantia**. O texto completo está em [`LICENSE`](LICENSE).
+
+O Stockfish e a Leela (Lc0) também são GPLv3. As demais dependências e suas licenças estão em [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

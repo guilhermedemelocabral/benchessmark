@@ -1,35 +1,34 @@
 # Testes
 
-## Unitários e integração leve
+## Unitários e integração (Vitest)
 
-- regras especiais;
-- xeque-mate e material insuficiente;
-- relógio e incremento;
-- notação em português;
-- parsing dos catálogos;
-- protocolo por família;
-- rejeição de jogada ilegal;
-- resposta do servidor;
-- ausência de chave nas APIs;
-- contrato de idioma nas telas principais e nos rótulos acessíveis;
-- controle de tempo personalizado;
-- interface inicial em português;
-- movimento por toque no DOM.
+São 365 testes em 13 arquivos dentro de `tests/`. Eles cobrem:
 
-A validação atual contém 20 testes distribuídos em 7 arquivos.
+- agente de jogadas e validação de lances (`chess.js`), com fallback do Stockfish;
+- descoberta de catálogos, protocolo por família e parâmetros enviados aos modelos;
+- conexão de IA: assistente `/conectar`, OpenRouter (OAuth com teto de gasto), chave colada e endpoint próprio;
+- segurança: endereços bloqueados, redirecionamentos, limites por IP, token administrativo e ausência de chave nas respostas;
+- armazenamento criptografado, preços e custos;
+- telas de conexão (Testing Library + jsdom).
 
-Execução:
+Nenhum teste chama serviço pago: os provedores são simulados por servidores HTTP locais.
 
 ```powershell
 npm test
 ```
 
-## Navegador
+## Stockfish
 
-A suíte Playwright inicia a produção local e executa os fluxos em 1440 × 900 e 390 × 844.
+Confere se o Stockfish 18 WASM sobe e devolve uma jogada:
 
 ```powershell
-npx playwright install chromium; npm run build; npm run test:e2e
+npm run test:stockfish
 ```
 
-As capturas são gravadas em `test-results`.
+## Tudo de uma vez
+
+Lint, testes, build (com checagem de tipos) e Stockfish:
+
+```powershell
+npm run verificar
+```

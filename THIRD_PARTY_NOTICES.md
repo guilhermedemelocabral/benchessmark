@@ -1,5 +1,7 @@
 # Avisos de terceiros
 
+O código deste projeto está sob a GPL-3.0-or-later (ver `LICENSE`). Estas são as dependências e seus avisos:
+
 - React — licença MIT.
 - React DOM — licença MIT.
 - Vite — licença MIT.

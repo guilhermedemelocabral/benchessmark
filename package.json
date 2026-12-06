@@ -2,6 +2,7 @@
   "name": "xeque-regio",
   "private": true,
   "version": "2.0.0",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "description": "Jogo de xadrez autoral: Stockfish 18 (servidor/nativo), Leela GPU, modelos e Benchessmark.",
   "scripts": {
@@ -25,7 +26,6 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
     "verificar": "npm run lint && npm run test && npm run build && npm run test:stockfish"
   },
   "dependencies": {
